@@ -1,0 +1,143 @@
+// MATAMANI API
+require('dotenv').config();
+const http    = require('http');
+const path    = require('path');
+const crypto  = require('crypto');
+const express = require('express');
+const cors    = require('cors');
+const helmet  = require('helmet');
+const morgan  = require('morgan');
+const rateLimit = require('express-rate-limit');
+
+const PRODUCTION = process.env.NODE_ENV === 'production';
+
+// Un secret faible permettrait de fabriquer des jetons valides
+const secret = process.env.JWT_SECRET || '';
+if (secret.length < 32) {
+  if (PRODUCTION) {
+    console.error('JWT_SECRET doit contenir au moins 32 caractères aléatoires. Arrêt.');
+    process.exit(1);
+  }
+  console.warn('Attention : JWT_SECRET est trop court. Générez-en un avec : node -e "console.log(require(\'crypto\').randomBytes(48).toString(\'hex\'))"');
+}
+
+// Codes SMS : une clé DexNotify est obligatoire en production
+if (PRODUCTION && !process.env.DEXNOTIFY_API_KEY && process.env.SMS_VERIFICATION !== 'false') {
+  console.error("DEXNOTIFY_API_KEY manquante : impossible d'envoyer les codes SMS d'inscription. Arrêt.");
+  process.exit(1);
+}
+if (PRODUCTION && (process.env.DEXNOTIFY_API_KEY || '').startsWith('dxn_stag_')) {
+  console.warn('Attention : clé DexNotify de test (dxn_stag_) en production, aucun SMS réel ne sera envoyé.');
+}
+
+const db = require('./config/database');
+const { migrate } = require('./config/migrate');
+
+const app    = express();
+const server = http.createServer(app);
+
+if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : process.env.TRUST_PROXY);
+
+require('./websocket/ws_server').init(server);
+
+// ─── Sécurité ─────────────────────────────────────────────────────────────
+app.disable('x-powered-by');
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(morgan(PRODUCTION ? 'combined' : 'dev'));
+
+// Les applications mobiles n'envoient pas d'en-tête Origin : elles sont acceptées.
+// Les navigateurs ne sont acceptés que depuis les origines listées.
+const originesAutorisees = (process.env.CORS_ORIGINS || process.env.FRONTEND_URL || 'http://localhost:3000')
+  .split(',').map(o => o.trim()).filter(Boolean);
+app.use(cors({
+  origin: (origin, cb) => {
+    if (!origin || originesAutorisees.includes(origin)) return cb(null, true);
+    return cb(null, false);
+  },
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  maxAge: 600,
+}));
+
+// Les requêtes authentifiées sont comptées par session, les autres par adresse IP
+app.use('/api', rateLimit({
+  windowMs: 15 * 60 * 1000, max: parseInt(process.env.RATE_LIMIT_MAX, 10) || 1000,
+  standardHeaders: true, legacyHeaders: false, validate: false,
+  keyGenerator: (req) => {
+    const auth = req.headers.authorization || '';
+    return auth.startsWith('Bearer ')
+      ? 'jeton:' + crypto.createHash('sha256').update(auth).digest('hex')
+      : 'ip:' + req.ip;
+  },
+  message: { success: false, message: 'Trop de requêtes. Patientez quelques minutes.' },
+}));
+
+app.use(express.json({ limit: '200kb' }));
+app.use(express.urlencoded({ extended: false, limit: '200kb' }));
+
+app.use('/uploads', express.static(require('./middleware/upload').DOSSIER_PUBLIC, {
+  dotfiles: 'deny',
+  index: false,
+  setHeaders: (res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+  },
+}));
+
+// ─── Routes ───────────────────────────────────────────────────────────────
+app.use('/api/auth',          require('./routes/auth.routes'));
+app.use('/api/restaurants',   require('./routes/restaurants.routes'));
+app.use('/api/commandes',     require('./routes/commandes.routes'));
+app.use('/api/reservations',  require('./routes/reservations.routes'));
+app.use('/api/notifications', require('./routes/notifications.routes'));
+app.use('/api/livreur',       require('./routes/livreur.routes'));
+app.use('/api/admin',         require('./routes/admin.routes'));
+app.use('/api/evenements',    require('./routes/evenements.routes'));
+app.use('/api/promotions',    require('./routes/promotions.routes'));
+app.use('/api/reclamations',  require('./routes/reclamations.routes'));
+app.use('/api',               require('./routes/avis.routes'));
+
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', service: 'MATAMANI API', version: '1.2.0', sms: require('./services/sms').etat(), timestamp: new Date().toISOString() });
+});
+
+app.use((req, res) => {
+  res.status(404).json({ success: false, message: 'Ressource introuvable' });
+});
+
+app.use((error, req, res, next) => { // eslint-disable-line no-unused-vars
+  if (error.code === 'LIMIT_FILE_SIZE')
+    return res.status(413).json({ success: false, message: 'Fichier trop volumineux (5 Mo maximum)' });
+  if (error.code === 'FORMAT_FICHIER' || error.code === 'LIMIT_UNEXPECTED_FILE' || error.code === 'LIMIT_FILE_COUNT')
+    return res.status(400).json({ success: false, message: 'Fichier refusé : utilisez une image JPG, PNG ou WEBP' });
+  if (error.type === 'entity.parse.failed')
+    return res.status(400).json({ success: false, message: 'Requête invalide' });
+  if (error.type === 'entity.too.large')
+    return res.status(413).json({ success: false, message: 'Requête trop volumineuse' });
+  console.error('Erreur serveur :', error);
+  res.status(500).json({ success: false, message: 'Une erreur interne est survenue' });
+});
+
+// ─── Démarrage ────────────────────────────────────────────────────────────
+const PORT = parseInt(process.env.PORT, 10) || 4000;
+
+async function demarrer() {
+  try {
+    const conn = await db.getConnection();
+    conn.release();
+    await migrate(db);
+  } catch (e) {
+    console.error('Base de données inaccessible :', e.message);
+    process.exit(1);
+  }
+  server.listen(PORT, () => {
+    console.log(`MATAMANI API démarrée sur le port ${PORT}`);
+    console.log(`  REST      : http://localhost:${PORT}/api`);
+    console.log(`  WebSocket : ws://localhost:${PORT}/ws`);
+    console.log(`  SMS       : ${require('./services/sms').etat()}`);
+  });
+}
+
+if (require.main === module) demarrer();
+
+module.exports = { app, server, demarrer };

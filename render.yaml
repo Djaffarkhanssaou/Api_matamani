@@ -1,0 +1,48 @@
+# Déploiement sur Render (Blueprint) : https://dashboard.render.com/blueprints
+# Crée l'API MATAMANI, sa base PostgreSQL et un disque permanent pour les photos et documents.
+# Les secrets marqués « sync: false » sont demandés par Render lors de la création.
+databases:
+  - name: matamani-db
+    databaseName: matamani
+    user: matamani
+    region: frankfurt
+    plan: basic-256mb
+
+services:
+  - type: web
+    name: matamani-api
+    runtime: node
+    region: frankfurt
+    plan: starter          # un disque permanent exige une offre payante
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: stockage
+      mountPath: /var/data
+      sizeGB: 2
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: STOCKAGE_DIR
+        value: /var/data
+      - key: DATABASE_URL
+        fromDatabase:
+          name: matamani-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: CORS_ORIGINS
+        value: https://matamani.vercel.app
+      - key: FRAIS_LIVRAISON
+        value: "1000"
+      - key: DEXNOTIFY_API_KEY
+        sync: false
+      - key: DEXNOTIFY_SENDER
+        sync: false
+      - key: DEXNOTIFY_CHANNEL
+        value: sms
