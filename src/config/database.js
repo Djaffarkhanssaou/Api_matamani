@@ -33,9 +33,11 @@ const configuration = (base = process.env.DB_NAME || 'matamani') => ({
       }),
   ssl,
   max: parseInt(process.env.DB_POOL, 10) || 10,
-  // Toutes les dates du serveur en UTC, comme avant
-  options: '-c TimeZone=UTC',
 });
+
+// Toutes les dates du serveur en UTC. Réglé par une requête plutôt que par le paramètre
+// de connexion « options », que les poolers (Neon, PgBouncer) refusent.
+const FUSEAU = "SET TIME ZONE 'UTC'";
 
 // "?" → "$n", avec développement des tableaux. Les "?" entre apostrophes ne sont pas touchés.
 function convertir(sql, params = []) {
@@ -88,7 +90,8 @@ function envelopper(client, liberer) {
   };
 }
 
-const pool = new Pool(configuration());
+// onConnect : exécuté et attendu sur chaque nouvelle connexion, avant qu'elle serve une requête
+const pool = new Pool({ ...configuration(), onConnect: (client) => client.query(FUSEAU) });
 pool.on('error', (e) => console.error('PostgreSQL (connexion inactive) :', e.message));
 
 const db = {
@@ -109,6 +112,7 @@ db.connexionUnique = async (base) => {
   const { Client } = require('pg');
   const client = new Client(configuration(base));
   await client.connect();
+  await client.query(FUSEAU);
   return envelopper(client, () => client.end());
 };
 

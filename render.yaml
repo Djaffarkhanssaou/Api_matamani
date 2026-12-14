@@ -1,13 +1,7 @@
 # Déploiement sur Render (Blueprint) : https://dashboard.render.com/blueprints
-# Crée l'API MATAMANI, sa base PostgreSQL et un disque permanent pour les photos et documents.
+# Crée l'API MATAMANI et un disque permanent pour les photos et documents.
+# La base PostgreSQL est chez Neon (https://neon.tech) : son adresse est donnée dans DATABASE_URL.
 # Les secrets marqués « sync: false » sont demandés par Render lors de la création.
-databases:
-  - name: matamani-db
-    databaseName: matamani
-    user: matamani
-    region: frankfurt
-    plan: basic-256mb
-
 services:
   - type: web
     name: matamani-api
@@ -28,10 +22,11 @@ services:
         value: "1"
       - key: STOCKAGE_DIR
         value: /var/data
+      # Chaîne de connexion Neon (bouton « Connect », de préférence sans « pooled »)
       - key: DATABASE_URL
-        fromDatabase:
-          name: matamani-db
-          property: connectionString
+        sync: false
+      - key: DB_SSL
+        value: "true"
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_EXPIRES_IN

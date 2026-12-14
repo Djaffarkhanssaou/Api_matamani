@@ -154,17 +154,20 @@ Les documents sont enregistrés dans `uploads_prives/livreurs/`, jamais servi pu
 
 ## Déploiement sur Render
 
-Le fichier `render.yaml` décrit tout le déploiement : l'API, sa base PostgreSQL et un disque permanent
+Le fichier `render.yaml` décrit le déploiement : l'API et un disque permanent
 (`/var/data`, indiqué par `STOCKAGE_DIR`) pour les photos et les documents des livreurs.
+La base PostgreSQL est hébergée chez [Neon](https://neon.tech).
 
-1. Sur https://dashboard.render.com, **New → Blueprint**, choisir ce dépôt.
-2. Renseigner les secrets demandés : `DEXNOTIFY_API_KEY` (clé `dxn_prod_…`) et `DEXNOTIFY_SENDER` (facultatif).
-   `JWT_SECRET` est généré automatiquement, `DATABASE_URL` est relié à la base.
-3. Au premier démarrage, l'API crée les tables. Créer ensuite le compte administrateur depuis
+1. Chez Neon : créer un projet (région **AWS Europe Central 1 · Frankfurt**, la plus proche du Sénégal),
+   puis copier la chaîne de connexion (bouton **Connect**, option « Connection pooling » désactivée).
+2. Sur https://dashboard.render.com, **New → Blueprint**, choisir ce dépôt.
+3. Renseigner les secrets demandés : `DATABASE_URL` (chaîne Neon), `DEXNOTIFY_API_KEY` (clé `dxn_prod_…`)
+   et `DEXNOTIFY_SENDER` (facultatif). `JWT_SECRET` est généré automatiquement, `DB_SSL=true` est déjà réglé.
+4. Au premier démarrage, l'API crée les tables. Créer ensuite le compte administrateur depuis
    l'onglet **Shell** du service : `npm run admin:creer -- --login admin --nom "..." --telephone "..."`.
-4. Adresse de l'API : `https://<service>.onrender.com`. Côté site web (Vercel) :
+5. Adresse de l'API : `https://<service>.onrender.com`. Côté site web (Vercel) :
    `API_URL=https://<service>.onrender.com/api` et `WS_URL=wss://<service>.onrender.com/ws`.
-5. Si le site web a une autre adresse que `https://matamani.vercel.app`, l'ajouter dans `CORS_ORIGINS`.
+6. Si le site web a une autre adresse que `https://matamani.vercel.app`, l'ajouter dans `CORS_ORIGINS`.
 
 Un disque permanent n'est disponible qu'avec une offre payante (Starter). Sans disque, les fichiers
 envoyés seraient effacés à chaque redéploiement.
