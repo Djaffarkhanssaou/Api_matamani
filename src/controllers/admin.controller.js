@@ -5,6 +5,7 @@ const db  = require('../config/database');
 const ws  = require('../websocket/ws_server');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
+const { libererLivraisons, libererCommandesServeur, annulerCommandesEnAttente } = require('./commandes.controller');
 
 exports.stats = async (req, res) => {
   try {
@@ -48,23 +49,32 @@ exports.restaurants = async (req, res) => {
   } catch (e) { return fail(res, e); }
 };
 
+// Le restaurant et le compte de son propriétaire changent toujours ensemble : sinon un restaurant
+// resterait visible des clients alors que personne ne peut plus traiter ses commandes.
+async function appliquerStatutRestaurant(restaurant, statut) {
+  await db.query('UPDATE restaurants SET statut = ? WHERE id = ?', [statut, restaurant.id]);
+  await db.query(
+    `UPDATE utilisateurs SET statut = ?${statut === 'suspendu' ? ', token_version = token_version + 1' : ''} WHERE id = ?`,
+    [statut, restaurant.proprietaire_id]
+  );
+  if (statut === 'suspendu') {
+    ws.deconnecterUtilisateur(restaurant.proprietaire_id);
+    await annulerCommandesEnAttente(restaurant.id);
+  }
+  await ws.creerNotification({
+    destinataireId: restaurant.proprietaire_id, restaurantId: restaurant.id, type: 'validation_compte',
+    titre: statut === 'actif' ? 'Restaurant validé' : 'Statut du restaurant modifié',
+    message: statut === 'actif' ? `Votre restaurant « ${restaurant.nom} » est maintenant visible par les clients.` : `Nouveau statut : ${statut}`,
+  });
+}
+
 exports.changerStatutRestaurant = async (req, res) => {
   try {
     const { statut } = req.body;
     if (!['actif', 'en_attente', 'suspendu'].includes(statut)) return err(res, 'Statut invalide', 400);
     const [[restaurant]] = await db.query('SELECT * FROM restaurants WHERE id = ?', [v.entierPositif(req.params.id)]);
     if (!restaurant) return err(res, 'Restaurant introuvable', 404);
-    await db.query('UPDATE restaurants SET statut = ? WHERE id = ?', [statut, restaurant.id]);
-    await db.query(
-      `UPDATE utilisateurs SET statut = ?${statut === 'suspendu' ? ', token_version = token_version + 1' : ''} WHERE id = ?`,
-      [statut, restaurant.proprietaire_id]
-    );
-    if (statut === 'suspendu') ws.deconnecterUtilisateur(restaurant.proprietaire_id);
-    await ws.creerNotification({
-      destinataireId: restaurant.proprietaire_id, restaurantId: restaurant.id, type: 'validation_compte',
-      titre: statut === 'actif' ? 'Restaurant validé' : 'Statut du restaurant modifié',
-      message: statut === 'actif' ? `Votre restaurant « ${restaurant.nom} » est maintenant visible par les clients.` : `Nouveau statut : ${statut}`,
-    });
+    await appliquerStatutRestaurant(restaurant, statut);
     return ok(res, {}, statut === 'actif' ? 'Restaurant validé' : `Restaurant ${statut}`);
   } catch (e) { return fail(res, e); }
 };
@@ -102,14 +112,26 @@ exports.changerStatutUtilisateur = async (req, res) => {
     if (!['actif', 'suspendu'].includes(statut)) return err(res, 'Statut invalide', 400);
     const id = v.entierPositif(req.params.id);
     if (id === req.user.id) return err(res, 'Vous ne pouvez pas modifier votre propre compte', 400);
-    const [[cible]] = await db.query('SELECT role FROM utilisateurs WHERE id = ?', [id]);
+    const [[cible]] = await db.query('SELECT role, nom_utilisateur FROM utilisateurs WHERE id = ?', [id]);
     if (!cible) return err(res, 'Utilisateur introuvable', 404);
     if (cible.role === 'admin') return err(res, "Le statut d'un administrateur ne peut pas être modifié ici", 403);
+    if (cible.nom_utilisateur.startsWith('supprime-')) return err(res, 'Ce compte a été supprimé par son titulaire', 409);
+    if (cible.role === 'restaurant') {
+      const [[restaurant]] = await db.query('SELECT * FROM restaurants WHERE proprietaire_id = ?', [id]);
+      if (restaurant) {
+        await appliquerStatutRestaurant(restaurant, statut);
+        return ok(res, {}, 'Statut mis à jour');
+      }
+    }
     await db.query(
       `UPDATE utilisateurs SET statut = ?${statut === 'suspendu' ? ', token_version = token_version + 1' : ''} WHERE id = ?`,
       [statut, id]
     );
-    if (statut === 'suspendu') ws.deconnecterUtilisateur(id);
+    if (statut === 'suspendu') {
+      ws.deconnecterUtilisateur(id);
+      if (cible.role === 'livreur') await libererLivraisons(id);
+      if (cible.role === 'serveur') await libererCommandesServeur(id);
+    }
     return ok(res, {}, 'Statut mis à jour');
   } catch (e) { return fail(res, e); }
 };
@@ -201,6 +223,7 @@ exports.changerStatutEntreprise = async (req, res) => {
       const [livreurs] = await db.query('SELECT id FROM utilisateurs WHERE entreprise_id = ?', [id]);
       await db.query('UPDATE utilisateurs SET token_version = token_version + 1 WHERE entreprise_id = ?', [id]);
       livreurs.forEach(l => ws.deconnecterUtilisateur(l.id));
+      for (const l of livreurs) await libererLivraisons(l.id);
     }
     return ok(res, {}, 'Entreprise mise à jour');
   } catch (e) { return fail(res, e); }

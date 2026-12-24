@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS commandes (
   frais_livraison     INT DEFAULT 0,
   reduction           INT DEFAULT 0,
   promo_id            INT NULL REFERENCES promotions(id) ON DELETE SET NULL,
-  statut              VARCHAR(15) DEFAULT 'en_preparation' CHECK (statut IN ('en_preparation','confirmee','en_route','servie','livree','annulee')),
+  statut              VARCHAR(15) DEFAULT 'en_preparation' CHECK (statut IN ('en_preparation','confirmee','prete','en_route','servie','livree','annulee')),
   mode_paiement       VARCHAR(15) DEFAULT 'especes' CHECK (mode_paiement IN ('especes','mobile_money','carte')),
   note_client         TEXT,
   envoyee_serveur_at  TIMESTAMP NULL,
@@ -286,6 +286,35 @@ CREATE TABLE IF NOT EXISTS verifications_telephone (
   verifie_at    TIMESTAMP NULL,
   created_at    TIMESTAMP DEFAULT LOCALTIMESTAMP,
   CONSTRAINT uq_verif_tel_objet UNIQUE (telephone, objet)
+);
+
+-- Statut « prete » (à emporter) ajouté aux bases déjà créées
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'commandes_statut_check' AND conrelid = 'commandes'::regclass
+              AND pg_get_constraintdef(oid) NOT LIKE '%prete%') THEN
+    ALTER TABLE commandes DROP CONSTRAINT commandes_statut_check;
+    ALTER TABLE commandes ADD CONSTRAINT commandes_statut_check
+      CHECK (statut IN ('en_preparation','confirmee','prete','en_route','servie','livree','annulee'));
+  END IF;
+END $$;
+
+-- Qui a annulé la commande : client, restaurant ou admin
+ALTER TABLE commandes ADD COLUMN IF NOT EXISTS annulee_par VARCHAR(12) NULL;
+ALTER TABLE utilisateurs ADD COLUMN IF NOT EXISTS email_verifie SMALLINT NOT NULL DEFAULT 0;
+
+-- Codes envoyés par email : créés et vérifiés par l'API, seule leur empreinte est enregistrée
+CREATE TABLE IF NOT EXISTS verifications_email (
+  id            SERIAL PRIMARY KEY,
+  email         VARCHAR(150) NOT NULL,
+  objet         VARCHAR(20) NOT NULL CHECK (objet IN ('inscription','reinitialisation')),
+  code_hash     VARCHAR(64) NULL,
+  envois        INT NOT NULL DEFAULT 0,
+  fenetre_debut TIMESTAMP NOT NULL,
+  dernier_envoi TIMESTAMP NULL,
+  essais        INT NOT NULL DEFAULT 0,
+  verifie_at    TIMESTAMP NULL,
+  created_at    TIMESTAMP DEFAULT LOCALTIMESTAMP,
+  CONSTRAINT uq_verif_email_objet UNIQUE (email, objet)
 );
 
 -- Déclencheurs updated_at

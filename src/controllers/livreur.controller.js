@@ -80,7 +80,7 @@ exports.accepterLivraison = async (req, res) => {
     const [result] = await db.query(
       `UPDATE commandes c SET livreur_id = ?, statut = 'en_route'
         WHERE c.id = ? AND ${portee} AND c.type = 'livraison' AND c.livreur_id IS NULL
-          AND c.statut IN ('en_preparation', 'confirmee')`,
+          AND c.statut = 'confirmee'`,
       partenaire ? [req.user.id, id] : [req.user.id, id, req.user.restaurant_id]
     );
     if (!result.affectedRows) return err(res, 'Cette livraison a déjà été prise ou n\'est plus disponible', 409);
@@ -91,6 +91,10 @@ exports.accepterLivraison = async (req, res) => {
       titre: 'Votre commande est en route',
       message: `${commande.livreur_nom} livre votre commande #${commande.id}. Tél. : ${commande.livreur_telephone}`,
       refId: commande.id, refType: 'commande',
+    });
+    await ws.notifierProprietaireRestaurant(commande.restaurant_id, {
+      type: 'statut_commande', titre: `Commande #${id} prise par un livreur`,
+      message: `${commande.livreur_nom} (${commande.livreur_telephone}) vient la chercher pour la livrer.`, refId: id, refType: 'commande',
     });
     const evenement = { type: 'COMMANDE_STATUT_UPDATE', commande_id: id, statut: 'en_route',
       livreur_nom: commande.livreur_nom, livreur_telephone: commande.livreur_telephone, livreur_avatar: commande.livreur_avatar,
@@ -112,13 +116,17 @@ exports.marquerLivree = async (req, res) => {
       : [[null]];
     if (!commande) return err(res, 'Livraison introuvable ou déjà terminée', 404);
 
-    const [result] = await db.query("UPDATE commandes SET statut = 'livree' WHERE id = ? AND statut = 'en_route'", [id]);
+    const [result] = await db.query("UPDATE commandes SET statut = 'livree' WHERE id = ? AND statut = 'en_route' AND livreur_id = ?", [id, req.user.id]);
     if (!result.affectedRows) return err(res, 'Livraison déjà terminée', 409);
     await db.query(
       'UPDATE livreurs_profil SET total_livraisons = total_livraisons + 1, gains_totaux = gains_totaux + ? WHERE utilisateur_id = ?',
       [commande.frais_livraison, req.user.id]
     );
     await notifierChangement(commande, 'livree');
+    await ws.notifierProprietaireRestaurant(commande.restaurant_id, {
+      type: 'statut_commande', titre: 'Livraison terminée',
+      message: `La commande #${id} a été remise au client par ${req.user.nom}.`, refId: id, refType: 'commande',
+    });
     return ok(res, { gains: commande.frais_livraison, montant: commande.montant_total }, 'Livraison terminée');
   } catch (e) { return fail(res, e); }
 };

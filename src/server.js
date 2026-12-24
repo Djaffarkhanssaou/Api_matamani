@@ -23,13 +23,17 @@ if (secret.length < 32) {
   console.warn('Attention : JWT_SECRET est trop court. Générez-en un avec : node -e "console.log(require(\'crypto\').randomBytes(48).toString(\'hex\'))"');
 }
 
-// Codes SMS : une clé DexNotify est obligatoire en production
-if (PRODUCTION && !process.env.DEXNOTIFY_API_KEY && process.env.SMS_VERIFICATION !== 'false') {
-  console.error("DEXNOTIFY_API_KEY manquante : impossible d'envoyer les codes SMS d'inscription. Arrêt.");
-  process.exit(1);
-}
-if (PRODUCTION && (process.env.DEXNOTIFY_API_KEY || '').startsWith('dxn_stag_')) {
-  console.warn('Attention : clé DexNotify de test (dxn_stag_) en production, aucun SMS réel ne sera envoyé.');
+// Codes de confirmation : CODE_CANAL=email (Brevo) ou sms (DexNotify, par défaut)
+if (PRODUCTION && process.env.SMS_VERIFICATION !== 'false') {
+  if (process.env.CODE_CANAL === 'email') {
+    if (!process.env.BREVO_API_KEY || !process.env.EMAIL_EXPEDITEUR)
+      console.warn('Attention : BREVO_API_KEY ou EMAIL_EXPEDITEUR manquante, aucun code ne peut être envoyé par email.');
+  } else if (!process.env.DEXNOTIFY_API_KEY) {
+    console.error("DEXNOTIFY_API_KEY manquante : impossible d'envoyer les codes SMS d'inscription (ou choisissez CODE_CANAL=email). Arrêt.");
+    process.exit(1);
+  } else if (process.env.DEXNOTIFY_API_KEY.startsWith('dxn_stag_')) {
+    console.warn('Attention : clé DexNotify de test (dxn_stag_) en production, aucun SMS réel ne sera envoyé.');
+  }
 }
 
 const db = require('./config/database');
@@ -102,7 +106,8 @@ app.use('/api/reclamations',  require('./routes/reclamations.routes'));
 app.use('/api',               require('./routes/avis.routes'));
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', service: 'MATAMANI API', version: '1.2.0', sms: require('./services/sms').etat(), timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', service: 'MATAMANI API', version: '1.2.0', canal_code: process.env.CODE_CANAL === 'email' ? 'email' : 'sms',
+    sms: require('./services/sms').etat(), email: require('./services/email').etat(), timestamp: new Date().toISOString() });
 });
 
 app.use((req, res) => {

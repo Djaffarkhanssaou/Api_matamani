@@ -35,6 +35,13 @@ services:
         value: https://matamani.vercel.app
       - key: FRAIS_LIVRAISON
         value: "1000"
+      # Codes de confirmation par email (Brevo) ; mettre « sms » une fois les SMS DexNotify payés
+      - key: CODE_CANAL
+        value: email
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_EXPEDITEUR
+        sync: false
       - key: DEXNOTIFY_API_KEY
         sync: false
       - key: DEXNOTIFY_SENDER

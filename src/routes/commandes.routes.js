@@ -8,7 +8,8 @@ router.get ('/restaurant',          auth(['restaurant']),                       
 router.get ('/livreur',             auth(['livreur']),                                ctrl.commandesLivreur);
 router.get ('/serveur',             auth(['serveur']),                                ctrl.commandesServeur);
 router.get ('/:id',                 auth(),                                           ctrl.detail);
-router.put ('/:id/statut',          auth(['restaurant', 'serveur', 'livreur', 'admin']), ctrl.changerStatut);
+router.put ('/:id/statut',          auth(['restaurant', 'serveur', 'admin']),            ctrl.changerStatut);
+router.put ('/:id/annuler',         auth(['client']),                                 ctrl.annulerParClient);
 router.put ('/:id/envoyer-serveur', auth(['restaurant']),                             ctrl.envoyerAuServeur);
 
 module.exports = router;

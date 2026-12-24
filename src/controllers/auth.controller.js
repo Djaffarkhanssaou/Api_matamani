@@ -9,6 +9,7 @@ const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
 const tel = require('../utils/telephone');
 const verification = require('./verification.controller');
+const { libererCommandesServeur } = require('./commandes.controller');
 
 const BCRYPT_COUT     = 12;
 const MAX_TENTATIVES  = 5;
@@ -145,11 +146,12 @@ exports.register = async (req, res) => {
     const id = await validerIdentite(req.body);
     if (id.erreur) { supprimerFichiers(req); return err(res, id.erreur, id.code || 400); }
 
-    // Le numéro doit avoir été confirmé par le code reçu par SMS
+    // Le numéro ou l'email doit avoir été confirmé par le code reçu
+    const parEmail = verification.canal() === 'email';
     let verifId = null;
     if (verification.verificationActive()) {
-      verifId = await verification.controlerJeton(req.body.jeton_verification, id.telephone, 'inscription');
-      if (!verifId) { supprimerFichiers(req); return err(res, 'Confirmez votre numéro avec le code reçu par SMS', 400); }
+      verifId = await verification.controlerJeton(req.body.jeton_verification, parEmail ? id.email : id.telephone, 'inscription');
+      if (!verifId) { supprimerFichiers(req); return err(res, parEmail ? 'Confirmez votre email avec le code reçu' : 'Confirmez votre numéro avec le code reçu par SMS', 400); }
     }
 
     let restaurantId = null;
@@ -174,8 +176,8 @@ exports.register = async (req, res) => {
     try {
       await conn.beginTransaction();
       const [result] = await conn.query(
-        'INSERT INTO utilisateurs (role, nom, nom_utilisateur, email, telephone, telephone_verifie, mot_de_passe, avatar, statut, restaurant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [role, id.nom, id.nomUtilisateur, id.email, id.telephone, verifId ? 1 : 0, hash, avatar, statut, restaurantId]
+        'INSERT INTO utilisateurs (role, nom, nom_utilisateur, email, telephone, telephone_verifie, email_verifie, mot_de_passe, avatar, statut, restaurant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [role, id.nom, id.nomUtilisateur, id.email, id.telephone, verifId && !parEmail ? 1 : 0, verifId && parEmail ? 1 : 0, hash, avatar, statut, restaurantId]
       );
       newId = result.insertId;
       if (verifId) await verification.consommer(conn, verifId);
@@ -298,10 +300,14 @@ exports.modifierProfil = async (req, res) => {
         const [[pris]] = await db.query('SELECT id FROM utilisateurs WHERE email = ? AND id <> ?', [email, req.user.id]);
         if (pris) { supprimerFichiers(req); return err(res, 'Cette adresse email est déjà utilisée', 409); }
       }
-      updates.email = email;
+      const [[avant]] = await db.query('SELECT email FROM utilisateurs WHERE id = ?', [req.user.id]);
+      if (avant.email !== email) {
+        updates.email = email;
+        updates.email_verifie = 0;
+      }
     }
     if (req.file) updates.avatar = cheminPublic('avatars', req.file);
-    if (!Object.keys(updates).length) return err(res, 'Aucune modification', 400);
+    if (!Object.keys(updates).length) return exports.me(req, res);
 
     const set = Object.keys(updates).map(k => `${k} = ?`).join(', ');
     await db.query(`UPDATE utilisateurs SET ${set} WHERE id = ?`, [...Object.values(updates), req.user.id]);
@@ -385,6 +391,7 @@ exports.supprimerCompte = async (req, res) => {
       [livreur.document_id, livreur.photo_plaque, livreur.photo_vehicule].filter(Boolean)
         .forEach(nom => fs.unlink(path.join(DOSSIER_PRIVE, path.basename(nom)), () => {}));
     }
+    await libererCommandesServeur(user.id);
     ws.deconnecterUtilisateur(user.id);
     return ok(res, {}, 'Votre compte a été supprimé');
   } catch (e) { return fail(res, e); }

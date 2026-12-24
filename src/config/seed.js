@@ -59,7 +59,7 @@ async function seed() {
 
   const TABLES = ['reclamations', 'avis', 'promotions', 'evenements', 'notifications', 'commande_items',
     'commandes', 'reservations', 'publicites', 'menus', 'tables_restaurant', 'livreurs_profil',
-    'ws_sessions', 'verifications_telephone', 'utilisateurs', 'restaurants', 'entreprises_livraison'];
+    'ws_sessions', 'verifications_telephone', 'verifications_email', 'utilisateurs', 'restaurants', 'entreprises_livraison'];
   await conn.beginTransaction();
   await conn.query(`TRUNCATE ${TABLES.join(', ')} RESTART IDENTITY CASCADE`);
 
@@ -172,10 +172,10 @@ async function seed() {
   ]);
 
   await insert(conn, 'promotions',
-    ['restaurant_id', 'titre', 'description', 'type', 'valeur', 'code_promo', 'commande_min', 'date_debut', 'date_fin', 'statut'], [
-    [1, '10 % sur votre première commande',   'Réduction de bienvenue.',                                    'pourcentage',  10,   'BIENVENUE',   0,    jour(-10), jour(120), 'active'],
-    [1, '1 000 FCFA offerts dès 5 000 FCFA',  'Réduction directe dès 5 000 FCFA de commande.',              'montant_fixe', 1000, 'TERANGA1000', 5000, jour(-10), jour(60),  'active'],
-    [2, 'Café Touba offert avec tout sandwich', 'Un Café Touba offert avec chaque sandwich commandé.',      'gratuit',      0,    null,          500,  jour(-5),  jour(45),  'active'],
+    ['restaurant_id', 'titre', 'description', 'type', 'valeur', 'code_promo', 'menu_id', 'commande_min', 'date_debut', 'date_fin', 'statut'], [
+    [1, '10 % de bienvenue',                  'Réduction de bienvenue.',                                    'pourcentage',  10,   'BIENVENUE',   null, 0,    jour(-10), jour(120), 'active'],
+    [1, '1 000 FCFA offerts dès 5 000 FCFA',  'Réduction directe dès 5 000 FCFA de commande.',              'montant_fixe', 1000, 'TERANGA1000', null, 5000, jour(-10), jour(60),  'active'],
+    [2, 'Café Touba offert avec tout sandwich', 'Un Café Touba offert avec chaque sandwich commandé.',      'gratuit',      0,    'CAFETOUBA',   17,   800,  jour(-5),  jour(45),  'active'],
   ]);
 
   await insert(conn, 'notifications', ['destinataire_id', 'restaurant_id', 'type', 'titre', 'message', 'ref_id', 'ref_type', 'lue'], [
