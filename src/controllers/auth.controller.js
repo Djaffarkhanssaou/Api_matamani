@@ -374,6 +374,19 @@ exports.supprimerCompte = async (req, res) => {
       const fichier = require('path').join(DOSSIER_PUBLIC, user.avatar.slice('/uploads/'.length));
       if (fichier.startsWith(DOSSIER_PUBLIC)) fs.unlink(fichier, () => {});
     }
+    // Livreur : plaque, matricule et documents privés
+    const [[livreur]] = await db.query(
+      'SELECT document_id, photo_plaque, photo_vehicule FROM livreurs_profil WHERE utilisateur_id = ?', [user.id]);
+    if (livreur) {
+      await db.query(
+        `UPDATE livreurs_profil SET immatriculation = NULL, matricule = NULL, document_id = NULL, photo_plaque = NULL,
+                photo_vehicule = NULL, verification = 'a_completer', motif_refus = NULL, statut_presence = 'hors_ligne'
+          WHERE utilisateur_id = ?`, [user.id]);
+      const path = require('path');
+      const { DOSSIER_PRIVE } = require('../middleware/upload');
+      [livreur.document_id, livreur.photo_plaque, livreur.photo_vehicule].filter(Boolean)
+        .forEach(nom => fs.unlink(path.join(DOSSIER_PRIVE, path.basename(nom)), () => {}));
+    }
     ws.deconnecterUtilisateur(user.id);
     return ok(res, {}, 'Votre compte a été supprimé');
   } catch (e) { return fail(res, e); }

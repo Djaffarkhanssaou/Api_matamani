@@ -10,8 +10,9 @@ exports.mes = async (req, res) => {
     if (req.query.lue === 'true' || req.query.lue === 'false') { sql += ' AND lue = ?'; params.push(req.query.lue === 'true' ? 1 : 0); }
     sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
     const [rows] = await db.query(sql, [...params, limit, offset]);
-    const [[{ nonLues }]] = await db.query('SELECT COUNT(*) AS nonLues FROM notifications WHERE destinataire_id = ? AND lue = 0', [req.user.id]);
-    return ok(res, { notifications: rows, nonLues });
+    // Alias en minuscules : PostgreSQL ne garde pas les majuscules (nonLues deviendrait nonlues)
+    const [[{ total }]] = await db.query('SELECT COUNT(*) AS total FROM notifications WHERE destinataire_id = ? AND lue = 0', [req.user.id]);
+    return ok(res, { notifications: rows, nonLues: total });
   } catch (e) { return fail(res, e); }
 };
 

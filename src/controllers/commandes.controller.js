@@ -87,6 +87,7 @@ async function notifierChangement(commande, statut) {
   if (commande.livreur_id) ws.sendToUser(commande.livreur_id, evenement);
 }
 
+exports.FRAIS_LIVRAISON = FRAIS_LIVRAISON;
 exports.chargerCommande = chargerCommande;
 exports.restaurantSansLivreur = restaurantSansLivreur;
 exports.SANS_LIVREUR_PROPRE = SANS_LIVREUR_PROPRE;

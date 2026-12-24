@@ -130,7 +130,7 @@ Les documents sont enregistrés dans `uploads_prives/livreurs/`, jamais servi pu
 
 ## WebSocket
 
-`ws://hote:4000/ws?token=JWT`
+`ws://hote:4000/ws`, avec les sous-protocoles `matamani` et le jeton JWT (en-tête `Sec-WebSocket-Protocol`)
 
 | Message | Destinataire |
 |---|---|

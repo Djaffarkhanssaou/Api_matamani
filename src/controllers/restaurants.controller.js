@@ -4,6 +4,8 @@ const { cheminPublic } = require('../middleware/upload');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
 
+const { FRAIS_LIVRAISON } = require('./commandes.controller');
+
 const CATEGORIES = ['Plats', 'Entrées', 'Boissons', 'Desserts', 'Accompagnements', 'Snacks', 'Pizza'];
 const COLONNES_PUBLIQUES = `r.id, r.nom, r.description, r.adresse, r.telephone, r.logo, r.latitude, r.longitude,
   r.note_moyenne, r.statut, r.abonnement`;
@@ -25,7 +27,7 @@ exports.liste = async (req, res) => {
               (SELECT COUNT(*) FROM avis a WHERE a.restaurant_id = r.id) AS nb_avis,
               (SELECT string_agg(DISTINCT m2.categorie, ',') FROM menus m2 WHERE m2.restaurant_id = r.id AND m2.statut = 'actif') AS categories
          FROM restaurants r ${where}
-        ORDER BY r.abonnement DESC, r.note_moyenne DESC, r.nom
+        ORDER BY (r.abonnement = 'premium') DESC, r.note_moyenne DESC, r.nom
         LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );
@@ -45,7 +47,8 @@ exports.detail = async (req, res) => {
     if (!restaurant) return err(res, 'Restaurant introuvable', 404);
     const [menus] = await db.query("SELECT id, restaurant_id, nom, description, categorie, prix, image, statut FROM menus WHERE restaurant_id = ? AND statut = 'actif' ORDER BY categorie, nom", [id]);
     const [tables] = await db.query('SELECT id, numero, capacite, statut FROM tables_restaurant WHERE restaurant_id = ? ORDER BY numero', [id]);
-    return ok(res, { restaurant, menus, tables });
+    // L'application affiche ces frais avant validation : même valeur que celle facturée
+    return ok(res, { restaurant, menus, tables, frais_livraison: FRAIS_LIVRAISON });
   } catch (e) { return fail(res, e); }
 };
 
