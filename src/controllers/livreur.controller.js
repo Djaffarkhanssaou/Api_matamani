@@ -4,6 +4,7 @@ const db  = require('../config/database');
 const ws  = require('../websocket/ws_server');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
+const distance = require('../utils/distance');
 const { chargerCommande, notifierChangement, SANS_LIVREUR_PROPRE } = require('./commandes.controller');
 
 exports.profil = async (req, res) => {
@@ -131,6 +132,56 @@ exports.marquerLivree = async (req, res) => {
   } catch (e) { return fail(res, e); }
 };
 
+// ── Arrivée chez le client ───────────────────────────────────────────────────
+// Rayons en mètres, assez larges pour l'imprécision du GPS en ville
+const RAYON_ARRIVEE = parseInt(process.env.RAYON_ARRIVEE, 10) || 100;
+const RAYON_RESTAURANT = 150;
+
+// Une seule alerte par livraison, même si deux positions arrivent en même temps
+async function signalerArrivee(commande, livreur) {
+  const [r] = await db.query(
+    "UPDATE commandes SET arrivee_at = LOCALTIMESTAMP WHERE id = ? AND livreur_id = ? AND statut = 'en_route' AND arrivee_at IS NULL",
+    [commande.id, livreur.id]
+  );
+  if (!r.affectedRows) return false;
+  ws.sendToUser(commande.client_id, { type: 'LIVREUR_ARRIVE', commande_id: commande.id, arrivee_at: new Date().toISOString() });
+  await ws.creerNotification({
+    destinataireId: commande.client_id, restaurantId: commande.restaurant_id, type: 'livreur_arrive',
+    titre: 'Votre livreur est arrivé', message: `${livreur.nom} est à votre adresse avec la commande #${commande.id}.`,
+    refId: commande.id, refType: 'commande',
+  });
+  return true;
+}
+
+async function detecterArrivee(c, lat, lng, livreur) {
+  if (c.arrivee_at || c.latitude === null || c.longitude === null) return false;
+  const versClient = distance(lat, lng, c.latitude, c.longitude);
+  if (c.resto_latitude !== null && c.resto_longitude !== null) {
+    // Client voisin du restaurant : le GPS ne peut pas les distinguer, le livreur prévient avec le bouton
+    if (distance(c.resto_latitude, c.resto_longitude, c.latitude, c.longitude) < RAYON_RESTAURANT + RAYON_ARRIVEE) return false;
+    // Tant que le livreur n'est pas passé au restaurant, il n'a pas la commande
+    if (!c.recuperee_at) {
+      if (distance(lat, lng, c.resto_latitude, c.resto_longitude) <= RAYON_RESTAURANT)
+        await db.query("UPDATE commandes SET recuperee_at = LOCALTIMESTAMP WHERE id = ? AND livreur_id = ? AND statut = 'en_route'", [c.id, livreur.id]);
+      return false;
+    }
+  }
+  return versClient <= RAYON_ARRIVEE ? signalerArrivee(c, livreur) : false;
+}
+
+// Bouton « Je suis arrivé » : utile si le client a saisi son adresse sans partager sa position
+exports.arrive = async (req, res) => {
+  try {
+    const id = v.entierPositif(req.params.id);
+    const [[commande]] = id
+      ? await db.query("SELECT id, client_id, restaurant_id, arrivee_at FROM commandes WHERE id = ? AND livreur_id = ? AND statut = 'en_route'", [id, req.user.id])
+      : [[null]];
+    if (!commande) return err(res, 'Livraison introuvable ou déjà terminée', 404);
+    const nouvelle = await signalerArrivee(commande, req.user);
+    return ok(res, { arrivee: true }, nouvelle ? 'Le client est prévenu de votre arrivée' : 'Le client a déjà été prévenu');
+  } catch (e) { return fail(res, e); }
+};
+
 // Position du livreur pendant ses livraisons : le client la voit sur sa carte de suivi
 exports.position = async (req, res) => {
   try {
@@ -139,7 +190,10 @@ exports.position = async (req, res) => {
     if (lat === null || lat === undefined || lng === null || lng === undefined) return err(res, 'Position invalide', 400);
 
     const [commandes] = await db.query(
-      "SELECT id, client_id FROM commandes WHERE livreur_id = ? AND statut = 'en_route'",
+      `SELECT c.id, c.client_id, c.restaurant_id, c.latitude, c.longitude, c.recuperee_at, c.arrivee_at,
+              r.latitude AS resto_latitude, r.longitude AS resto_longitude
+         FROM commandes c JOIN restaurants r ON r.id = c.restaurant_id
+        WHERE c.livreur_id = ? AND c.statut = 'en_route'`,
       [req.user.id]
     );
     if (!commandes.length) return ok(res, { suivies: 0 });
@@ -150,7 +204,9 @@ exports.position = async (req, res) => {
     commandes.forEach(c => ws.sendToUser(c.client_id, {
       type: 'LIVREUR_POSITION', commande_id: c.id, latitude: lat, longitude: lng, at: new Date().toISOString(),
     }));
-    return ok(res, { suivies: commandes.length });
+    const arrivees = [];
+    for (const c of commandes) if (await detecterArrivee(c, lat, lng, req.user)) arrivees.push(c.id);
+    return ok(res, { suivies: commandes.length, arrivees });
   } catch (e) { return fail(res, e); }
 };
 

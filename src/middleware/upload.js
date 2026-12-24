@@ -2,6 +2,8 @@ const multer = require('multer');
 const path   = require('path');
 const fs     = require('fs');
 const crypto = require('crypto');
+const { enregistrer } = require('../services/fichiers');
+const { fail } = require('../utils/response');
 
 const IMAGES    = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' };
 const DOCUMENTS = { ...IMAGES, '.pdf': 'application/pdf' };
@@ -62,7 +64,7 @@ const contenuValide = (fichier) => {
   }
 };
 
-const verifierFichiers = (req, res, next) => {
+const verifierFichiers = async (req, res, next) => {
   const fichiers = [];
   if (req.file) fichiers.push(req.file);
   if (req.files) Object.values(req.files).flat().forEach(f => fichiers.push(f));
@@ -70,6 +72,15 @@ const verifierFichiers = (req, res, next) => {
   if (invalide) {
     fichiers.forEach(f => fs.unlink(f.path, () => {}));
     return res.status(400).json({ success: false, message: 'Fichier invalide ou corrompu' });
+  }
+  try {
+    for (const f of fichiers) {
+      const relatif = path.relative(DOSSIER_PUBLIC, f.path);
+      if (!relatif.startsWith('..') && !path.isAbsolute(relatif)) await enregistrer(`/uploads/${relatif.split(path.sep).join('/')}`, f.path);
+    }
+  } catch (e) {
+    fichiers.forEach(f => fs.unlink(f.path, () => {}));
+    return fail(res, e);
   }
   next();
 };

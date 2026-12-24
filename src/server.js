@@ -92,6 +92,11 @@ app.use('/uploads', express.static(require('./middleware/upload').DOSSIER_PUBLIC
   },
 }));
 
+// Image absente du disque (serveur redémarré) : reprise dans la base
+app.use('/uploads', require('./services/fichiers').servir);
+for (const [nom, dossier] of Object.entries(require('./services/photos').DOSSIERS))
+  app.use(`/photos/${nom}`, express.static(dossier, { index: false, maxAge: '7d' }));
+
 // ─── Routes ───────────────────────────────────────────────────────────────
 app.use('/api/auth',          require('./routes/auth.routes'));
 app.use('/api/restaurants',   require('./routes/restaurants.routes'));
@@ -139,6 +144,11 @@ async function demarrer() {
     console.error('Base de données inaccessible :', e.message);
     process.exit(1);
   }
+  // Confort : un échec ici ne doit pas empêcher l'API de démarrer
+  try {
+    await require('./services/photos').completerRestaurants(db);
+    await require('./services/fichiers').nettoyer(db);
+  } catch (e) { console.error('Photos :', e.message); }
   server.listen(PORT, () => {
     console.log(`MATAMANI API démarrée sur le port ${PORT}`);
     console.log(`  REST      : http://localhost:${PORT}/api`);

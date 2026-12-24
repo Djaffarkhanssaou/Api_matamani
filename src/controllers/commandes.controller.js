@@ -149,7 +149,7 @@ async function majTable(commande, statut) {
 async function appliquerStatut(commande, statut, par) {
   const liberee = commande.statut === 'en_route' && statut === 'confirmee';
   const [r] = await db.query(
-    `UPDATE commandes SET statut = ?${liberee ? ', livreur_id = NULL, livreur_latitude = NULL, livreur_longitude = NULL, livreur_position_at = NULL' : ''}
+    `UPDATE commandes SET statut = ?${liberee ? ', livreur_id = NULL, livreur_latitude = NULL, livreur_longitude = NULL, livreur_position_at = NULL, recuperee_at = NULL, arrivee_at = NULL' : ''}
             ${statut === 'annulee' ? ', annulee_par = ?' : ''}
       WHERE id = ? AND statut = ? AND livreur_id IS NOT DISTINCT FROM ?::int`,
     [statut, ...(statut === 'annulee' ? [par] : []), commande.id, commande.statut, commande.livreur_id]
@@ -201,6 +201,15 @@ exports.chargerCommande = chargerCommande;
 exports.restaurantSansLivreur = restaurantSansLivreur;
 exports.SANS_LIVREUR_PROPRE = SANS_LIVREUR_PROPRE;
 exports.notifierChangement = notifierChangement;
+
+// Le client a accepté de partager sa position : on lui propose l'adresse correspondante, qu'il peut corriger
+exports.adresseDepuisPosition = async (req, res) => {
+  try {
+    const lat = v.latitude(req.body.latitude), lng = v.longitude(req.body.longitude);
+    if (lat === null || lat === undefined || lng === null || lng === undefined) return err(res, 'Position invalide', 400);
+    return ok(res, { adresse: await require('../services/adresse').depuisPosition(lat, lng) });
+  } catch (e) { return fail(res, e); }
+};
 
 exports.creer = async (req, res) => {
   try {
@@ -315,7 +324,7 @@ exports.mesCommandes = async (req, res) => {
   try {
     const [rows] = await db.query(
       `SELECT c.id, c.restaurant_id, c.type, c.statut, c.montant_total, c.frais_livraison, c.reduction, c.adresse,
-              c.latitude, c.longitude, c.livreur_latitude, c.livreur_longitude, c.created_at, c.updated_at, c.annulee_par,
+              c.latitude, c.longitude, c.livreur_latitude, c.livreur_longitude, c.created_at, c.updated_at, c.annulee_par, c.arrivee_at,
               r.nom AS restaurant, r.nom AS restaurant_nom, r.logo AS restaurant_logo, r.telephone AS restaurant_telephone,
               l.nom AS livreur_nom, l.telephone AS livreur_telephone, l.avatar AS livreur_avatar,
               el.nom AS livreur_entreprise,
@@ -493,7 +502,7 @@ exports.commandesLivreur = async (req, res) => {
     const restriction = partenaire ? '' : 'c.restaurant_id = ? AND ';
     const [rows] = await db.query(
       `SELECT c.id, c.type, c.statut, c.montant_total, c.frais_livraison, c.adresse, c.latitude, c.longitude,
-              c.mode_paiement, c.note_client, c.livreur_id, c.created_at, c.updated_at,
+              c.mode_paiement, c.note_client, c.livreur_id, c.created_at, c.updated_at, c.arrivee_at,
               u.nom AS client_nom, u.telephone AS client_telephone, u.avatar AS client_avatar,
               r.nom AS restaurant_nom, r.adresse AS restaurant_adresse, r.telephone AS restaurant_telephone,
               r.latitude AS restaurant_latitude, r.longitude AS restaurant_longitude,

@@ -181,7 +181,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   id              SERIAL PRIMARY KEY,
   destinataire_id INT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
   restaurant_id   INT NULL,
-  type            VARCHAR(25) NOT NULL CHECK (type IN ('commande_sur_place','commande_livraison','commande_emporter','reservation_table','reservation_salle','evenement','statut_commande','validation_compte','reclamation')),
+  type            VARCHAR(25) NOT NULL CHECK (type IN ('commande_sur_place','commande_livraison','commande_emporter','reservation_table','reservation_salle','evenement','statut_commande','validation_compte','reclamation','livreur_arrive')),
   titre           VARCHAR(200) NOT NULL,
   message         TEXT NOT NULL,
   ref_id          INT NULL,
@@ -300,6 +300,19 @@ END $$;
 
 -- Qui a annulé la commande : client, restaurant ou admin
 ALTER TABLE commandes ADD COLUMN IF NOT EXISTS annulee_par VARCHAR(12) NULL;
+-- Livraison : passage du livreur au restaurant, puis arrivée chez le client (alerte sonore)
+ALTER TABLE commandes ADD COLUMN IF NOT EXISTS recuperee_at TIMESTAMP NULL;
+ALTER TABLE commandes ADD COLUMN IF NOT EXISTS arrivee_at TIMESTAMP NULL;
+-- Bases créées avant l'alerte d'arrivée : le type de notification « livreur_arrive » est ajouté
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'notifications'::regclass AND conname = 'notifications_type_check'
+                    AND pg_get_constraintdef(oid) LIKE '%livreur_arrive%') THEN
+    ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
+    ALTER TABLE notifications ADD CONSTRAINT notifications_type_check
+      CHECK (type IN ('commande_sur_place','commande_livraison','commande_emporter','reservation_table','reservation_salle','evenement','statut_commande','validation_compte','reclamation','livreur_arrive'));
+  END IF;
+END $$;
 ALTER TABLE utilisateurs ADD COLUMN IF NOT EXISTS email_verifie SMALLINT NOT NULL DEFAULT 0;
 
 -- Codes envoyés par email : créés et vérifiés par l'API, seule leur empreinte est enregistrée
@@ -315,6 +328,15 @@ CREATE TABLE IF NOT EXISTS verifications_email (
   verifie_at    TIMESTAMP NULL,
   created_at    TIMESTAMP DEFAULT LOCALTIMESTAMP,
   CONSTRAINT uq_verif_email_objet UNIQUE (email, objet)
+);
+
+-- Images publiques (plats, restaurants, profils) : copie dans la base, car le disque de l'hébergeur
+-- gratuit est vidé à chaque redémarrage. Jamais les pièces d'identité ni les documents des livreurs.
+CREATE TABLE IF NOT EXISTS fichiers (
+  id         SERIAL PRIMARY KEY,
+  chemin     VARCHAR(255) NOT NULL UNIQUE,
+  contenu    BYTEA NOT NULL,
+  created_at TIMESTAMP DEFAULT LOCALTIMESTAMP
 );
 
 -- Déclencheurs updated_at

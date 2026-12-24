@@ -5,6 +5,8 @@ const db     = require('../config/database');
 const ws     = require('../websocket/ws_server');
 const { JWT_OPTIONS } = require('../middleware/auth');
 const { cheminPublic } = require('../middleware/upload');
+const { photoRestaurant } = require('../services/photos');
+const fichiersBase = require('../services/fichiers');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
 const tel = require('../utils/telephone');
@@ -220,7 +222,7 @@ exports.registerRestaurant = async (req, res) => {
     if (id.erreur) { supprimerFichiers(req); return err(res, id.erreur, id.code || 400); }
 
     const hash = await bcrypt.hash(id.motDePasse, BCRYPT_COUT);
-    const logo = cheminPublic('restaurants', req.file);
+    const logo = cheminPublic('restaurants', req.file) || photoRestaurant(id.nom);
     const adresse = v.texte(req.body.adresse, 255);
     const description = v.texte(req.body.description, 2000);
 
@@ -377,6 +379,7 @@ exports.supprimerCompte = async (req, res) => {
       const { DOSSIER_PUBLIC } = require('../middleware/upload');
       const fichier = require('path').join(DOSSIER_PUBLIC, user.avatar.slice('/uploads/'.length));
       if (fichier.startsWith(DOSSIER_PUBLIC)) fs.unlink(fichier, () => {});
+      await fichiersBase.supprimer(user.avatar);
     }
     // Livreur : plaque, matricule et documents privés
     const [[livreur]] = await db.query(

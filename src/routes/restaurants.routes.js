@@ -26,6 +26,7 @@ router.delete('/mon-restaurant/publicites/:pubId',   R, ctrl.supprimerPublicite)
 
 // Publiques
 router.get('/',          ctrl.liste);
+router.get('/photos/credits', ctrl.creditsPhotos);
 router.get('/:id',       ctrl.detail);
 router.get('/:id/menus', ctrl.menus);
 

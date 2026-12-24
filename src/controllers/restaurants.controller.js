@@ -3,6 +3,7 @@ const ws  = require('../websocket/ws_server');
 const { cheminPublic } = require('../middleware/upload');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
+const { illustrer, credits } = require('../services/photos');
 
 const { FRAIS_LIVRAISON, libererLivraisons, libererCommandesServeur } = require('./commandes.controller');
 
@@ -36,6 +37,8 @@ exports.liste = async (req, res) => {
   } catch (e) { return fail(res, e); }
 };
 
+exports.creditsPhotos = (req, res) => ok(res, credits);
+
 exports.detail = async (req, res) => {
   try {
     const id = v.entierPositif(req.params.id);
@@ -48,7 +51,7 @@ exports.detail = async (req, res) => {
     const [menus] = await db.query("SELECT id, restaurant_id, nom, description, categorie, prix, image, statut FROM menus WHERE restaurant_id = ? AND statut = 'actif' ORDER BY categorie, nom", [id]);
     const [tables] = await db.query('SELECT id, numero, capacite, statut FROM tables_restaurant WHERE restaurant_id = ? ORDER BY numero', [id]);
     // L'application affiche ces frais avant validation : même valeur que celle facturée
-    return ok(res, { restaurant, menus, tables, frais_livraison: FRAIS_LIVRAISON });
+    return ok(res, { restaurant, menus: illustrer(menus), tables, frais_livraison: FRAIS_LIVRAISON });
   } catch (e) { return fail(res, e); }
 };
 
@@ -60,7 +63,7 @@ exports.menus = async (req, res) => {
     if (CATEGORIES.includes(req.query.categorie)) { sql += ' AND categorie = ?'; params.push(req.query.categorie); }
     sql += ' ORDER BY categorie, nom';
     const [rows] = await db.query(sql, params);
-    return ok(res, rows);
+    return ok(res, illustrer(rows));
   } catch (e) { return fail(res, e); }
 };
 
@@ -105,7 +108,7 @@ exports.modifierMonRestaurant = async (req, res) => {
 exports.mesMenus = async (req, res) => {
   try {
     const [rows] = await db.query('SELECT * FROM menus WHERE restaurant_id = ? ORDER BY categorie, nom', [req.user.restaurant_id]);
-    return ok(res, rows);
+    return ok(res, illustrer(rows));
   } catch (e) { return fail(res, e); }
 };
 

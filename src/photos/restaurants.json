@@ -1,0 +1,56 @@
+[
+  {
+    "fichier": "le-teranga.jpg",
+    "nom": "Le Teranga",
+    "titre": "Restaurant d’hôtel",
+    "auteur": "Cukrucum",
+    "licence": "CC BY-SA 4.0",
+    "lien_licence": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Restaurant_d%E2%80%99h%C3%B4tel.jpg"
+  },
+  {
+    "fichier": "cafe-sandaga.jpg",
+    "nom": "Café Sandaga",
+    "titre": "Café touba",
+    "auteur": "Sahm.diop",
+    "licence": "CC BY-SA 4.0",
+    "lien_licence": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Caf%C3%A9_touba.jpg"
+  },
+  {
+    "fichier": "ngor-plage-grill.jpg",
+    "nom": "Ngor Plage Grill",
+    "titre": "Bar restaurant fruit de mer de joal-fadiouth",
+    "auteur": "Honorabl",
+    "licence": "CC BY-SA 4.0",
+    "lien_licence": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Bar_restaurant_fruit_de_mer_de_joal-fadiouth.jpg"
+  },
+  {
+    "fichier": "pizza-corniche.jpg",
+    "nom": "Pizza Corniche",
+    "titre": "Citizen Pie Friends & Family",
+    "auteur": "Edsel Little",
+    "licence": "CC BY-SA 2.0",
+    "lien_licence": "https://creativecommons.org/licenses/by-sa/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Citizen_Pie_Friends_%26_Family.jpg"
+  },
+  {
+    "fichier": "dibiterie-medina.jpg",
+    "nom": "Dibiterie Médina",
+    "titre": "Bant-ya",
+    "auteur": "Self Otentic",
+    "licence": "CC BY-SA 4.0",
+    "lien_licence": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Bant-ya.jpg"
+  },
+  {
+    "fichier": "autre-restaurant.jpg",
+    "nom": "Autres restaurants",
+    "titre": "Restaurant d’hôtel 02",
+    "auteur": "Cukrucum",
+    "licence": "CC BY-SA 4.0",
+    "lien_licence": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Restaurant_d%E2%80%99h%C3%B4tel_02.jpg"
+  }
+]
