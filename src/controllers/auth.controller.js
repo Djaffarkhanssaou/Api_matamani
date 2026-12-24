@@ -105,32 +105,30 @@ exports.login = async (req, res) => {
       telephoneSaisi ? [telephoneSaisi] : [identifiant, identifiant]
     );
 
-    if (user && user.verrouille_jusqu && new Date(user.verrouille_jusqu) > new Date()) {
-      return err(res, 'Trop de tentatives. Compte temporairement bloqué, réessayez dans quelques minutes.', 429);
+    // L'essai est compté avant de vérifier le mot de passe, en une seule requête :
+    // des tentatives simultanées ne peuvent pas dépasser la limite.
+    if (user) {
+      const [essai] = await db.query(
+        `UPDATE utilisateurs SET
+                verrouille_jusqu = CASE WHEN tentatives_echouees + 1 >= ?::int THEN LOCALTIMESTAMP + (?::int * INTERVAL '1 minute') ELSE NULL END,
+                tentatives_echouees = CASE WHEN tentatives_echouees + 1 >= ?::int THEN 0 ELSE tentatives_echouees + 1 END
+          WHERE id = ? AND (verrouille_jusqu IS NULL OR verrouille_jusqu <= LOCALTIMESTAMP)`,
+        [MAX_TENTATIVES, DUREE_BLOCAGE_MIN, MAX_TENTATIVES, user.id]
+      );
+      if (!essai.affectedRows)
+        return err(res, 'Trop de tentatives. Compte temporairement bloqué, réessayez dans quelques minutes.', 429);
     }
 
     const valide = await bcrypt.compare(motDePasse, user ? user.mot_de_passe : HASH_FACTICE);
-    if (!user || !valide) {
-      if (user) {
-        const tentatives = user.tentatives_echouees + 1;
-        const blocage = tentatives >= MAX_TENTATIVES;
-        await db.query(
-          `UPDATE utilisateurs SET tentatives_echouees = ?, verrouille_jusqu = ${blocage ? "LOCALTIMESTAMP + (?::int * INTERVAL '1 minute')" : 'NULL'} WHERE id = ?`,
-          blocage ? [0, DUREE_BLOCAGE_MIN, user.id] : [tentatives, user.id]
-        );
-      }
-      return err(res, 'Identifiant ou mot de passe incorrect', 401);
-    }
+    if (!user || !valide) return err(res, 'Identifiant ou mot de passe incorrect', 401);
+    await db.query('UPDATE utilisateurs SET tentatives_echouees = 0, verrouille_jusqu = NULL WHERE id = ?', [user.id]);
 
     if (user.statut === 'en_attente') return err(res, 'Votre compte est en attente de validation', 403);
     if (user.statut === 'suspendu')   return err(res, 'Votre compte est suspendu. Contactez le support.', 403);
     if (user.entreprise_id && user.entreprise_statut !== 'actif')
       return err(res, 'Votre entreprise de livraison est suspendue. Contactez le support.', 403);
 
-    await db.query(
-      'UPDATE utilisateurs SET tentatives_echouees = 0, verrouille_jusqu = NULL, derniere_connexion = LOCALTIMESTAMP WHERE id = ?',
-      [user.id]
-    );
+    await db.query('UPDATE utilisateurs SET derniere_connexion = LOCALTIMESTAMP WHERE id = ?', [user.id]);
 
     const restaurant_id = user.role === 'restaurant' ? user.rest_id : user.restaurant_id;
     const restaurant_nom = user.role === 'restaurant' ? user.rest_nom : user.resto_attache;

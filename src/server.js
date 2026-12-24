@@ -2,12 +2,14 @@
 require('dotenv').config();
 const http    = require('http');
 const path    = require('path');
-const crypto  = require('crypto');
 const express = require('express');
 const cors    = require('cors');
 const helmet  = require('helmet');
 const morgan  = require('morgan');
 const rateLimit = require('express-rate-limit');
+const jwt     = require('jsonwebtoken');
+const ipClient = require('./middleware/ip');
+const { JWT_OPTIONS } = require('./middleware/auth');
 
 const PRODUCTION = process.env.NODE_ENV === 'production';
 
@@ -59,15 +61,17 @@ app.use(cors({
   maxAge: 600,
 }));
 
-// Les requêtes authentifiées sont comptées par session, les autres par adresse IP
+// Les requêtes authentifiées sont comptées par utilisateur, les autres par adresse IP.
+// Le jeton est vérifié : sinon, il suffirait d'en inventer un nouveau à chaque requête pour échapper à la limite.
 app.use('/api', rateLimit({
   windowMs: 15 * 60 * 1000, max: parseInt(process.env.RATE_LIMIT_MAX, 10) || 1000,
   standardHeaders: true, legacyHeaders: false, validate: false,
   keyGenerator: (req) => {
     const auth = req.headers.authorization || '';
-    return auth.startsWith('Bearer ')
-      ? 'jeton:' + crypto.createHash('sha256').update(auth).digest('hex')
-      : 'ip:' + req.ip;
+    if (auth.startsWith('Bearer ')) {
+      try { return 'compte:' + jwt.verify(auth.slice(7), process.env.JWT_SECRET, JWT_OPTIONS).id; } catch { /* jeton invalide : compté par IP */ }
+    }
+    return 'ip:' + ipClient(req);
   },
   message: { success: false, message: 'Trop de requêtes. Patientez quelques minutes.' },
 }));

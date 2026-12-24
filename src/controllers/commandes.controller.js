@@ -129,7 +129,7 @@ exports.creer = async (req, res) => {
     let sousTotal = 0;
     const itemsVerifies = [];
     for (const item of items) {
-      const menuId = v.entierPositif(item.menu_id);
+      const menuId = v.entierPositif(item?.menu_id);
       const [[menu]] = menuId
         ? await db.query("SELECT id, nom, prix FROM menus WHERE id = ? AND restaurant_id = ? AND statut = 'actif'", [menuId, restaurantId])
         : [[null]];

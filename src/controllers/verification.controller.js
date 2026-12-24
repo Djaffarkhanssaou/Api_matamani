@@ -81,11 +81,19 @@ exports.verifier = async (req, res) => {
     const [[ligne]] = await db.query('SELECT * FROM verifications_telephone WHERE telephone = ? AND objet = ?', [telephone, objet]);
     if (!ligne || !ligne.dernier_envoi) return err(res, 'Code incorrect ou expiré. Demandez un nouveau code.', 400);
     if (secondesDepuis(ligne.dernier_envoi) > 15 * 60) return err(res, 'Ce code a expiré. Demandez un nouveau code.', 400);
-    if (ligne.essais >= MAX_ESSAIS) return err(res, 'Trop de codes incorrects. Demandez un nouveau code.', 429);
+    // L'essai est compté avant la vérification : des demandes simultanées ne dépassent pas la limite
+    const [essai] = await db.query('UPDATE verifications_telephone SET essais = essais + 1 WHERE id = ? AND essais < ?', [ligne.id, MAX_ESSAIS]);
+    if (!essai.affectedRows) return err(res, 'Trop de codes incorrects. Demandez un nouveau code.', 429);
 
-    const bon = await sms.verifierCode(telephone, objet, code);
+    let bon;
+    try {
+      bon = await sms.verifierCode(telephone, objet, code);
+    } catch (e) {
+      // Service SMS en panne : l'essai n'est pas perdu
+      await db.query('UPDATE verifications_telephone SET essais = GREATEST(essais - 1, 0) WHERE id = ?', [ligne.id]);
+      throw e;
+    }
     if (!bon) {
-      await db.query('UPDATE verifications_telephone SET essais = essais + 1 WHERE id = ?', [ligne.id]);
       const restants = MAX_ESSAIS - ligne.essais - 1;
       return err(res, restants > 0 ? `Code incorrect. ${restants} essai(s) restant(s).` : 'Trop de codes incorrects. Demandez un nouveau code.', 400);
     }
