@@ -4,11 +4,14 @@ const fs     = require('fs');
 const db     = require('../config/database');
 const ws     = require('../websocket/ws_server');
 const { JWT_OPTIONS } = require('../middleware/auth');
-const { cheminPublic } = require('../middleware/upload');
+const { cheminPublic, effacerPrive, effacerEnvoi } = require('../middleware/upload');
+const { photoRestaurant } = require('../services/photos');
+const fichiersBase = require('../services/fichiers');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
 const tel = require('../utils/telephone');
 const verification = require('./verification.controller');
+const { libererCommandesServeur } = require('./commandes.controller');
 
 const BCRYPT_COUT     = 12;
 const MAX_TENTATIVES  = 5;
@@ -46,12 +49,7 @@ const profilPublic = (u) => ({
   } : {}),
 });
 
-const supprimerFichiers = (req) => {
-  const fichiers = [];
-  if (req.file) fichiers.push(req.file);
-  if (req.files) Object.values(req.files).flat().forEach(f => fichiers.push(f));
-  fichiers.forEach(f => fs.unlink(f.path, () => {}));
-};
+const supprimerFichiers = effacerEnvoi;
 
 // Contrôles communs à toutes les inscriptions.
 // mobile : les comptes de l'application reçoivent leurs codes par SMS, un numéro mobile est exigé.
@@ -105,32 +103,30 @@ exports.login = async (req, res) => {
       telephoneSaisi ? [telephoneSaisi] : [identifiant, identifiant]
     );
 
-    if (user && user.verrouille_jusqu && new Date(user.verrouille_jusqu) > new Date()) {
-      return err(res, 'Trop de tentatives. Compte temporairement bloqué, réessayez dans quelques minutes.', 429);
+    // L'essai est compté avant de vérifier le mot de passe, en une seule requête :
+    // des tentatives simultanées ne peuvent pas dépasser la limite.
+    if (user) {
+      const [essai] = await db.query(
+        `UPDATE utilisateurs SET
+                verrouille_jusqu = CASE WHEN tentatives_echouees + 1 >= ?::int THEN LOCALTIMESTAMP + (?::int * INTERVAL '1 minute') ELSE NULL END,
+                tentatives_echouees = CASE WHEN tentatives_echouees + 1 >= ?::int THEN 0 ELSE tentatives_echouees + 1 END
+          WHERE id = ? AND (verrouille_jusqu IS NULL OR verrouille_jusqu <= LOCALTIMESTAMP)`,
+        [MAX_TENTATIVES, DUREE_BLOCAGE_MIN, MAX_TENTATIVES, user.id]
+      );
+      if (!essai.affectedRows)
+        return err(res, 'Trop de tentatives. Compte temporairement bloqué, réessayez dans quelques minutes.', 429);
     }
 
     const valide = await bcrypt.compare(motDePasse, user ? user.mot_de_passe : HASH_FACTICE);
-    if (!user || !valide) {
-      if (user) {
-        const tentatives = user.tentatives_echouees + 1;
-        const blocage = tentatives >= MAX_TENTATIVES;
-        await db.query(
-          `UPDATE utilisateurs SET tentatives_echouees = ?, verrouille_jusqu = ${blocage ? "LOCALTIMESTAMP + (?::int * INTERVAL '1 minute')" : 'NULL'} WHERE id = ?`,
-          blocage ? [0, DUREE_BLOCAGE_MIN, user.id] : [tentatives, user.id]
-        );
-      }
-      return err(res, 'Identifiant ou mot de passe incorrect', 401);
-    }
+    if (!user || !valide) return err(res, 'Identifiant ou mot de passe incorrect', 401);
+    await db.query('UPDATE utilisateurs SET tentatives_echouees = 0, verrouille_jusqu = NULL WHERE id = ?', [user.id]);
 
     if (user.statut === 'en_attente') return err(res, 'Votre compte est en attente de validation', 403);
     if (user.statut === 'suspendu')   return err(res, 'Votre compte est suspendu. Contactez le support.', 403);
     if (user.entreprise_id && user.entreprise_statut !== 'actif')
       return err(res, 'Votre entreprise de livraison est suspendue. Contactez le support.', 403);
 
-    await db.query(
-      'UPDATE utilisateurs SET tentatives_echouees = 0, verrouille_jusqu = NULL, derniere_connexion = LOCALTIMESTAMP WHERE id = ?',
-      [user.id]
-    );
+    await db.query('UPDATE utilisateurs SET derniere_connexion = LOCALTIMESTAMP WHERE id = ?', [user.id]);
 
     const restaurant_id = user.role === 'restaurant' ? user.rest_id : user.restaurant_id;
     const restaurant_nom = user.role === 'restaurant' ? user.rest_nom : user.resto_attache;
@@ -147,11 +143,12 @@ exports.register = async (req, res) => {
     const id = await validerIdentite(req.body);
     if (id.erreur) { supprimerFichiers(req); return err(res, id.erreur, id.code || 400); }
 
-    // Le numéro doit avoir été confirmé par le code reçu par SMS
+    // Le numéro ou l'email doit avoir été confirmé par le code reçu
+    const parEmail = verification.canal() === 'email';
     let verifId = null;
     if (verification.verificationActive()) {
-      verifId = await verification.controlerJeton(req.body.jeton_verification, id.telephone, 'inscription');
-      if (!verifId) { supprimerFichiers(req); return err(res, 'Confirmez votre numéro avec le code reçu par SMS', 400); }
+      verifId = await verification.controlerJeton(req.body.jeton_verification, parEmail ? id.email : id.telephone, 'inscription');
+      if (!verifId) { supprimerFichiers(req); return err(res, parEmail ? 'Confirmez votre email avec le code reçu' : 'Confirmez votre numéro avec le code reçu par SMS', 400); }
     }
 
     let restaurantId = null;
@@ -176,8 +173,8 @@ exports.register = async (req, res) => {
     try {
       await conn.beginTransaction();
       const [result] = await conn.query(
-        'INSERT INTO utilisateurs (role, nom, nom_utilisateur, email, telephone, telephone_verifie, mot_de_passe, avatar, statut, restaurant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [role, id.nom, id.nomUtilisateur, id.email, id.telephone, verifId ? 1 : 0, hash, avatar, statut, restaurantId]
+        'INSERT INTO utilisateurs (role, nom, nom_utilisateur, email, telephone, telephone_verifie, email_verifie, mot_de_passe, avatar, statut, restaurant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [role, id.nom, id.nomUtilisateur, id.email, id.telephone, verifId && !parEmail ? 1 : 0, verifId && parEmail ? 1 : 0, hash, avatar, statut, restaurantId]
       );
       newId = result.insertId;
       if (verifId) await verification.consommer(conn, verifId);
@@ -220,7 +217,7 @@ exports.registerRestaurant = async (req, res) => {
     if (id.erreur) { supprimerFichiers(req); return err(res, id.erreur, id.code || 400); }
 
     const hash = await bcrypt.hash(id.motDePasse, BCRYPT_COUT);
-    const logo = cheminPublic('restaurants', req.file);
+    const logo = cheminPublic('restaurants', req.file) || photoRestaurant(id.nom);
     const adresse = v.texte(req.body.adresse, 255);
     const description = v.texte(req.body.description, 2000);
 
@@ -300,10 +297,14 @@ exports.modifierProfil = async (req, res) => {
         const [[pris]] = await db.query('SELECT id FROM utilisateurs WHERE email = ? AND id <> ?', [email, req.user.id]);
         if (pris) { supprimerFichiers(req); return err(res, 'Cette adresse email est déjà utilisée', 409); }
       }
-      updates.email = email;
+      const [[avant]] = await db.query('SELECT email FROM utilisateurs WHERE id = ?', [req.user.id]);
+      if (avant.email !== email) {
+        updates.email = email;
+        updates.email_verifie = 0;
+      }
     }
     if (req.file) updates.avatar = cheminPublic('avatars', req.file);
-    if (!Object.keys(updates).length) return err(res, 'Aucune modification', 400);
+    if (!Object.keys(updates).length) return exports.me(req, res);
 
     const set = Object.keys(updates).map(k => `${k} = ?`).join(', ');
     await db.query(`UPDATE utilisateurs SET ${set} WHERE id = ?`, [...Object.values(updates), req.user.id]);
@@ -373,7 +374,19 @@ exports.supprimerCompte = async (req, res) => {
       const { DOSSIER_PUBLIC } = require('../middleware/upload');
       const fichier = require('path').join(DOSSIER_PUBLIC, user.avatar.slice('/uploads/'.length));
       if (fichier.startsWith(DOSSIER_PUBLIC)) fs.unlink(fichier, () => {});
+      await fichiersBase.supprimer(user.avatar);
     }
+    // Livreur : plaque, matricule et documents privés
+    const [[livreur]] = await db.query(
+      'SELECT document_id, photo_plaque, photo_vehicule FROM livreurs_profil WHERE utilisateur_id = ?', [user.id]);
+    if (livreur) {
+      await db.query(
+        `UPDATE livreurs_profil SET immatriculation = NULL, matricule = NULL, document_id = NULL, photo_plaque = NULL,
+                photo_vehicule = NULL, verification = 'a_completer', motif_refus = NULL, statut_presence = 'hors_ligne'
+          WHERE utilisateur_id = ?`, [user.id]);
+      [livreur.document_id, livreur.photo_plaque, livreur.photo_vehicule].forEach(effacerPrive);
+    }
+    await libererCommandesServeur(user.id);
     ws.deconnecterUtilisateur(user.id);
     return ok(res, {}, 'Votre compte a été supprimé');
   } catch (e) { return fail(res, e); }

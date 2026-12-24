@@ -2,12 +2,14 @@
 require('dotenv').config();
 const http    = require('http');
 const path    = require('path');
-const crypto  = require('crypto');
 const express = require('express');
 const cors    = require('cors');
 const helmet  = require('helmet');
 const morgan  = require('morgan');
 const rateLimit = require('express-rate-limit');
+const jwt     = require('jsonwebtoken');
+const ipClient = require('./middleware/ip');
+const { JWT_OPTIONS } = require('./middleware/auth');
 
 const PRODUCTION = process.env.NODE_ENV === 'production';
 
@@ -21,13 +23,17 @@ if (secret.length < 32) {
   console.warn('Attention : JWT_SECRET est trop court. Générez-en un avec : node -e "console.log(require(\'crypto\').randomBytes(48).toString(\'hex\'))"');
 }
 
-// Codes SMS : une clé DexNotify est obligatoire en production
-if (PRODUCTION && !process.env.DEXNOTIFY_API_KEY && process.env.SMS_VERIFICATION !== 'false') {
-  console.error("DEXNOTIFY_API_KEY manquante : impossible d'envoyer les codes SMS d'inscription. Arrêt.");
-  process.exit(1);
-}
-if (PRODUCTION && (process.env.DEXNOTIFY_API_KEY || '').startsWith('dxn_stag_')) {
-  console.warn('Attention : clé DexNotify de test (dxn_stag_) en production, aucun SMS réel ne sera envoyé.');
+// Codes de confirmation : CODE_CANAL=email (Brevo) ou sms (DexNotify, par défaut)
+if (PRODUCTION && process.env.SMS_VERIFICATION !== 'false') {
+  if (process.env.CODE_CANAL === 'email') {
+    if (!process.env.BREVO_API_KEY || !process.env.EMAIL_EXPEDITEUR)
+      console.warn('Attention : BREVO_API_KEY ou EMAIL_EXPEDITEUR manquante, aucun code ne peut être envoyé par email.');
+  } else if (!process.env.DEXNOTIFY_API_KEY) {
+    console.error("DEXNOTIFY_API_KEY manquante : impossible d'envoyer les codes SMS d'inscription (ou choisissez CODE_CANAL=email). Arrêt.");
+    process.exit(1);
+  } else if (process.env.DEXNOTIFY_API_KEY.startsWith('dxn_stag_')) {
+    console.warn('Attention : clé DexNotify de test (dxn_stag_) en production, aucun SMS réel ne sera envoyé.');
+  }
 }
 
 const db = require('./config/database');
@@ -59,15 +65,17 @@ app.use(cors({
   maxAge: 600,
 }));
 
-// Les requêtes authentifiées sont comptées par session, les autres par adresse IP
+// Les requêtes authentifiées sont comptées par utilisateur, les autres par adresse IP.
+// Le jeton est vérifié : sinon, il suffirait d'en inventer un nouveau à chaque requête pour échapper à la limite.
 app.use('/api', rateLimit({
   windowMs: 15 * 60 * 1000, max: parseInt(process.env.RATE_LIMIT_MAX, 10) || 1000,
   standardHeaders: true, legacyHeaders: false, validate: false,
   keyGenerator: (req) => {
     const auth = req.headers.authorization || '';
-    return auth.startsWith('Bearer ')
-      ? 'jeton:' + crypto.createHash('sha256').update(auth).digest('hex')
-      : 'ip:' + req.ip;
+    if (auth.startsWith('Bearer ')) {
+      try { return 'compte:' + jwt.verify(auth.slice(7), process.env.JWT_SECRET, JWT_OPTIONS).id; } catch { /* jeton invalide : compté par IP */ }
+    }
+    return 'ip:' + ipClient(req);
   },
   message: { success: false, message: 'Trop de requêtes. Patientez quelques minutes.' },
 }));
@@ -84,6 +92,11 @@ app.use('/uploads', express.static(require('./middleware/upload').DOSSIER_PUBLIC
   },
 }));
 
+// Image absente du disque (serveur redémarré) : reprise dans la base
+app.use('/uploads', require('./services/fichiers').servir);
+for (const [nom, dossier] of Object.entries(require('./services/photos').DOSSIERS))
+  app.use(`/photos/${nom}`, express.static(dossier, { index: false, maxAge: '7d' }));
+
 // ─── Routes ───────────────────────────────────────────────────────────────
 app.use('/api/auth',          require('./routes/auth.routes'));
 app.use('/api/restaurants',   require('./routes/restaurants.routes'));
@@ -98,7 +111,8 @@ app.use('/api/reclamations',  require('./routes/reclamations.routes'));
 app.use('/api',               require('./routes/avis.routes'));
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', service: 'MATAMANI API', version: '1.2.0', sms: require('./services/sms').etat(), timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', service: 'MATAMANI API', version: '1.2.0', canal_code: process.env.CODE_CANAL === 'email' ? 'email' : 'sms',
+    sms: require('./services/sms').etat(), email: require('./services/email').etat(), timestamp: new Date().toISOString() });
 });
 
 app.use((req, res) => {
@@ -130,6 +144,13 @@ async function demarrer() {
     console.error('Base de données inaccessible :', e.message);
     process.exit(1);
   }
+  // Confort : un échec ici ne doit pas empêcher l'API de démarrer
+  try {
+    await require('./services/photos').completerRestaurants(db);
+    const { DOSSIER_PUBLIC, DOSSIER_PRIVE } = require('./middleware/upload');
+    await require('./services/fichiers').importer(db, DOSSIER_PUBLIC, DOSSIER_PRIVE);
+    await require('./services/fichiers').nettoyer(db);
+  } catch (e) { console.error('Photos :', e.message); }
   server.listen(PORT, () => {
     console.log(`MATAMANI API démarrée sur le port ${PORT}`);
     console.log(`  REST      : http://localhost:${PORT}/api`);

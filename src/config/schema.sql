@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS commandes (
   frais_livraison     INT DEFAULT 0,
   reduction           INT DEFAULT 0,
   promo_id            INT NULL REFERENCES promotions(id) ON DELETE SET NULL,
-  statut              VARCHAR(15) DEFAULT 'en_preparation' CHECK (statut IN ('en_preparation','confirmee','en_route','servie','livree','annulee')),
+  statut              VARCHAR(15) DEFAULT 'en_preparation' CHECK (statut IN ('en_preparation','confirmee','prete','en_route','servie','livree','annulee')),
   mode_paiement       VARCHAR(15) DEFAULT 'especes' CHECK (mode_paiement IN ('especes','mobile_money','carte')),
   note_client         TEXT,
   envoyee_serveur_at  TIMESTAMP NULL,
@@ -181,7 +181,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   id              SERIAL PRIMARY KEY,
   destinataire_id INT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
   restaurant_id   INT NULL,
-  type            VARCHAR(25) NOT NULL CHECK (type IN ('commande_sur_place','commande_livraison','commande_emporter','reservation_table','reservation_salle','evenement','statut_commande','validation_compte','reclamation')),
+  type            VARCHAR(25) NOT NULL CHECK (type IN ('commande_sur_place','commande_livraison','commande_emporter','reservation_table','reservation_salle','evenement','statut_commande','validation_compte','reclamation','livreur_arrive')),
   titre           VARCHAR(200) NOT NULL,
   message         TEXT NOT NULL,
   ref_id          INT NULL,
@@ -286,6 +286,65 @@ CREATE TABLE IF NOT EXISTS verifications_telephone (
   verifie_at    TIMESTAMP NULL,
   created_at    TIMESTAMP DEFAULT LOCALTIMESTAMP,
   CONSTRAINT uq_verif_tel_objet UNIQUE (telephone, objet)
+);
+
+-- Statut « prete » (à emporter) ajouté aux bases déjà créées
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'commandes_statut_check' AND conrelid = 'commandes'::regclass
+              AND pg_get_constraintdef(oid) NOT LIKE '%prete%') THEN
+    ALTER TABLE commandes DROP CONSTRAINT commandes_statut_check;
+    ALTER TABLE commandes ADD CONSTRAINT commandes_statut_check
+      CHECK (statut IN ('en_preparation','confirmee','prete','en_route','servie','livree','annulee'));
+  END IF;
+END $$;
+
+-- Qui a annulé la commande : client, restaurant ou admin
+ALTER TABLE commandes ADD COLUMN IF NOT EXISTS annulee_par VARCHAR(12) NULL;
+-- Livraison : passage du livreur au restaurant, puis arrivée chez le client (alerte sonore)
+ALTER TABLE commandes ADD COLUMN IF NOT EXISTS recuperee_at TIMESTAMP NULL;
+ALTER TABLE commandes ADD COLUMN IF NOT EXISTS arrivee_at TIMESTAMP NULL;
+-- Bases créées avant l'alerte d'arrivée : le type de notification « livreur_arrive » est ajouté
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'notifications'::regclass AND conname = 'notifications_type_check'
+                    AND pg_get_constraintdef(oid) LIKE '%livreur_arrive%') THEN
+    ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
+    ALTER TABLE notifications ADD CONSTRAINT notifications_type_check
+      CHECK (type IN ('commande_sur_place','commande_livraison','commande_emporter','reservation_table','reservation_salle','evenement','statut_commande','validation_compte','reclamation','livreur_arrive'));
+  END IF;
+END $$;
+ALTER TABLE utilisateurs ADD COLUMN IF NOT EXISTS email_verifie SMALLINT NOT NULL DEFAULT 0;
+
+-- Codes envoyés par email : créés et vérifiés par l'API, seule leur empreinte est enregistrée
+CREATE TABLE IF NOT EXISTS verifications_email (
+  id            SERIAL PRIMARY KEY,
+  email         VARCHAR(150) NOT NULL,
+  objet         VARCHAR(20) NOT NULL CHECK (objet IN ('inscription','reinitialisation')),
+  code_hash     VARCHAR(64) NULL,
+  envois        INT NOT NULL DEFAULT 0,
+  fenetre_debut TIMESTAMP NOT NULL,
+  dernier_envoi TIMESTAMP NULL,
+  essais        INT NOT NULL DEFAULT 0,
+  verifie_at    TIMESTAMP NULL,
+  created_at    TIMESTAMP DEFAULT LOCALTIMESTAMP,
+  CONSTRAINT uq_verif_email_objet UNIQUE (email, objet)
+);
+
+-- Images publiques (plats, restaurants, profils) : copie dans la base, car le disque de l'hébergeur
+-- gratuit est vidé à chaque redémarrage. Les documents des livreurs vont dans documents_prives.
+CREATE TABLE IF NOT EXISTS fichiers (
+  id         SERIAL PRIMARY KEY,
+  chemin     VARCHAR(255) NOT NULL UNIQUE,
+  contenu    BYTEA NOT NULL,
+  created_at TIMESTAMP DEFAULT LOCALTIMESTAMP
+);
+
+-- Documents des livreurs (pièce, plaque, véhicule) : jamais servis publiquement, lus par l'administration seulement
+CREATE TABLE IF NOT EXISTS documents_prives (
+  id         SERIAL PRIMARY KEY,
+  nom        VARCHAR(255) NOT NULL UNIQUE,
+  contenu    BYTEA NOT NULL,
+  created_at TIMESTAMP DEFAULT LOCALTIMESTAMP
 );
 
 -- Déclencheurs updated_at

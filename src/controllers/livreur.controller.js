@@ -1,9 +1,8 @@
-const fs  = require('fs');
-const path = require('path');
 const db  = require('../config/database');
 const ws  = require('../websocket/ws_server');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
+const distance = require('../utils/distance');
 const { chargerCommande, notifierChangement, SANS_LIVREUR_PROPRE } = require('./commandes.controller');
 
 exports.profil = async (req, res) => {
@@ -80,7 +79,7 @@ exports.accepterLivraison = async (req, res) => {
     const [result] = await db.query(
       `UPDATE commandes c SET livreur_id = ?, statut = 'en_route'
         WHERE c.id = ? AND ${portee} AND c.type = 'livraison' AND c.livreur_id IS NULL
-          AND c.statut IN ('en_preparation', 'confirmee')`,
+          AND c.statut = 'confirmee'`,
       partenaire ? [req.user.id, id] : [req.user.id, id, req.user.restaurant_id]
     );
     if (!result.affectedRows) return err(res, 'Cette livraison a déjà été prise ou n\'est plus disponible', 409);
@@ -91,6 +90,10 @@ exports.accepterLivraison = async (req, res) => {
       titre: 'Votre commande est en route',
       message: `${commande.livreur_nom} livre votre commande #${commande.id}. Tél. : ${commande.livreur_telephone}`,
       refId: commande.id, refType: 'commande',
+    });
+    await ws.notifierProprietaireRestaurant(commande.restaurant_id, {
+      type: 'statut_commande', titre: `Commande #${id} prise par un livreur`,
+      message: `${commande.livreur_nom} (${commande.livreur_telephone}) vient la chercher pour la livrer.`, refId: id, refType: 'commande',
     });
     const evenement = { type: 'COMMANDE_STATUT_UPDATE', commande_id: id, statut: 'en_route',
       livreur_nom: commande.livreur_nom, livreur_telephone: commande.livreur_telephone, livreur_avatar: commande.livreur_avatar,
@@ -112,14 +115,68 @@ exports.marquerLivree = async (req, res) => {
       : [[null]];
     if (!commande) return err(res, 'Livraison introuvable ou déjà terminée', 404);
 
-    const [result] = await db.query("UPDATE commandes SET statut = 'livree' WHERE id = ? AND statut = 'en_route'", [id]);
+    const [result] = await db.query("UPDATE commandes SET statut = 'livree' WHERE id = ? AND statut = 'en_route' AND livreur_id = ?", [id, req.user.id]);
     if (!result.affectedRows) return err(res, 'Livraison déjà terminée', 409);
     await db.query(
       'UPDATE livreurs_profil SET total_livraisons = total_livraisons + 1, gains_totaux = gains_totaux + ? WHERE utilisateur_id = ?',
       [commande.frais_livraison, req.user.id]
     );
     await notifierChangement(commande, 'livree');
+    await ws.notifierProprietaireRestaurant(commande.restaurant_id, {
+      type: 'statut_commande', titre: 'Livraison terminée',
+      message: `La commande #${id} a été remise au client par ${req.user.nom}.`, refId: id, refType: 'commande',
+    });
     return ok(res, { gains: commande.frais_livraison, montant: commande.montant_total }, 'Livraison terminée');
+  } catch (e) { return fail(res, e); }
+};
+
+// ── Arrivée chez le client ───────────────────────────────────────────────────
+// Rayons en mètres, assez larges pour l'imprécision du GPS en ville
+const RAYON_ARRIVEE = parseInt(process.env.RAYON_ARRIVEE, 10) || 100;
+const RAYON_RESTAURANT = 150;
+
+// Une seule alerte par livraison, même si deux positions arrivent en même temps
+async function signalerArrivee(commande, livreur) {
+  const [r] = await db.query(
+    "UPDATE commandes SET arrivee_at = LOCALTIMESTAMP WHERE id = ? AND livreur_id = ? AND statut = 'en_route' AND arrivee_at IS NULL",
+    [commande.id, livreur.id]
+  );
+  if (!r.affectedRows) return false;
+  ws.sendToUser(commande.client_id, { type: 'LIVREUR_ARRIVE', commande_id: commande.id, arrivee_at: new Date().toISOString() });
+  await ws.creerNotification({
+    destinataireId: commande.client_id, restaurantId: commande.restaurant_id, type: 'livreur_arrive',
+    titre: 'Votre livreur est arrivé', message: `${livreur.nom} est à votre adresse avec la commande #${commande.id}.`,
+    refId: commande.id, refType: 'commande',
+  });
+  return true;
+}
+
+async function detecterArrivee(c, lat, lng, livreur) {
+  if (c.arrivee_at || c.latitude === null || c.longitude === null) return false;
+  const versClient = distance(lat, lng, c.latitude, c.longitude);
+  if (c.resto_latitude !== null && c.resto_longitude !== null) {
+    // Client voisin du restaurant : le GPS ne peut pas les distinguer, le livreur prévient avec le bouton
+    if (distance(c.resto_latitude, c.resto_longitude, c.latitude, c.longitude) < RAYON_RESTAURANT + RAYON_ARRIVEE) return false;
+    // Tant que le livreur n'est pas passé au restaurant, il n'a pas la commande
+    if (!c.recuperee_at) {
+      if (distance(lat, lng, c.resto_latitude, c.resto_longitude) <= RAYON_RESTAURANT)
+        await db.query("UPDATE commandes SET recuperee_at = LOCALTIMESTAMP WHERE id = ? AND livreur_id = ? AND statut = 'en_route'", [c.id, livreur.id]);
+      return false;
+    }
+  }
+  return versClient <= RAYON_ARRIVEE ? signalerArrivee(c, livreur) : false;
+}
+
+// Bouton « Je suis arrivé » : utile si le client a saisi son adresse sans partager sa position
+exports.arrive = async (req, res) => {
+  try {
+    const id = v.entierPositif(req.params.id);
+    const [[commande]] = id
+      ? await db.query("SELECT id, client_id, restaurant_id, arrivee_at FROM commandes WHERE id = ? AND livreur_id = ? AND statut = 'en_route'", [id, req.user.id])
+      : [[null]];
+    if (!commande) return err(res, 'Livraison introuvable ou déjà terminée', 404);
+    const nouvelle = await signalerArrivee(commande, req.user);
+    return ok(res, { arrivee: true }, nouvelle ? 'Le client est prévenu de votre arrivée' : 'Le client a déjà été prévenu');
   } catch (e) { return fail(res, e); }
 };
 
@@ -131,7 +188,10 @@ exports.position = async (req, res) => {
     if (lat === null || lat === undefined || lng === null || lng === undefined) return err(res, 'Position invalide', 400);
 
     const [commandes] = await db.query(
-      "SELECT id, client_id FROM commandes WHERE livreur_id = ? AND statut = 'en_route'",
+      `SELECT c.id, c.client_id, c.restaurant_id, c.latitude, c.longitude, c.recuperee_at, c.arrivee_at,
+              r.latitude AS resto_latitude, r.longitude AS resto_longitude
+         FROM commandes c JOIN restaurants r ON r.id = c.restaurant_id
+        WHERE c.livreur_id = ? AND c.statut = 'en_route'`,
       [req.user.id]
     );
     if (!commandes.length) return ok(res, { suivies: 0 });
@@ -142,16 +202,18 @@ exports.position = async (req, res) => {
     commandes.forEach(c => ws.sendToUser(c.client_id, {
       type: 'LIVREUR_POSITION', commande_id: c.id, latitude: lat, longitude: lng, at: new Date().toISOString(),
     }));
-    return ok(res, { suivies: commandes.length });
+    const arrivees = [];
+    for (const c of commandes) if (await detecterArrivee(c, lat, lng, req.user)) arrivees.push(c.id);
+    return ok(res, { suivies: commandes.length, arrivees });
   } catch (e) { return fail(res, e); }
 };
 
 // ── Vérification du livreur d'une entreprise partenaire ──────────────────────
-const supprimerPrive = (nom) => { if (nom) fs.unlink(path.join(require('../middleware/upload').DOSSIER_PRIVE, path.basename(nom)), () => {}); };
-const nettoyerEnvoi = (req) => Object.values(req.files || {}).flat().forEach(f => fs.unlink(f.path, () => {}));
+const { effacerPrive, effacerEnvoi: nettoyerEnvoi } = require('../middleware/upload');
 
 // Le livreur envoie son matricule, sa plaque, son véhicule et les trois documents ; l'administration les contrôle
 exports.soumettreVerification = async (req, res) => {
+  let enregistre = false;
   try {
     if (!req.user.entreprise_id) { nettoyerEnvoi(req); return err(res, 'Réservé aux livreurs des entreprises partenaires', 403); }
     const [[profil]] = await db.query('SELECT * FROM livreurs_profil WHERE utilisateur_id = ?', [req.user.id]);
@@ -175,21 +237,21 @@ exports.soumettreVerification = async (req, res) => {
       nettoyerEnvoi(req);
       return err(res, 'Les trois documents sont obligatoires : pièce de matricule, photo de la plaque et photo du véhicule', 400);
     }
-    // Les anciens fichiers remplacés sont supprimés
-    if (f.piece)    supprimerPrive(profil.document_id);
-    if (f.plaque)   supprimerPrive(profil.photo_plaque);
-    if (f.vehicule) supprimerPrive(profil.photo_vehicule);
-
     await db.query(
       `UPDATE livreurs_profil SET matricule = ?, immatriculation = ?, vehicule = ?, document_id = ?, photo_plaque = ?,
               photo_vehicule = ?, verification = 'en_attente', motif_refus = NULL WHERE utilisateur_id = ?`,
       [matricule, immatriculation, vehicule, piece, plaque, vehPhoto, req.user.id]
     );
+    enregistre = true;
+    // Les anciens fichiers remplacés sont supprimés
+    if (f.piece)    effacerPrive(profil.document_id);
+    if (f.plaque)   effacerPrive(profil.photo_plaque);
+    if (f.vehicule) effacerPrive(profil.photo_vehicule);
     const [admins] = await db.query("SELECT id FROM utilisateurs WHERE role = 'admin' AND statut = 'actif'");
     await Promise.all(admins.map(a => ws.creerNotification({
       destinataireId: a.id, type: 'validation_compte', titre: 'Livreur à vérifier',
       message: `${req.user.nom} (entreprise partenaire) a envoyé ses documents`, refId: req.user.id, refType: 'utilisateur',
     })));
     return ok(res, { verification: 'en_attente' }, 'Documents envoyés. MATAMANI va les vérifier.');
-  } catch (e) { nettoyerEnvoi(req); return fail(res, e); }
+  } catch (e) { if (!enregistre) nettoyerEnvoi(req); return fail(res, e); }
 };

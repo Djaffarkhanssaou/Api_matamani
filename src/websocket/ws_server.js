@@ -1,4 +1,5 @@
 const { WebSocketServer, WebSocket } = require('ws');
+const jwt = require('jsonwebtoken');
 const clients = new Map();
 let wss;
 
@@ -19,6 +20,8 @@ function init(server) {
     handleProtocols: (protocoles) => (protocoles.has(PROTOCOLE) ? PROTOCOLE : false),
   });
   wss.on('connection', async (ws, req) => {
+    // Sans cet écouteur, un message mal formé ou trop gros arrêterait toute l'API (la connexion est fermée par ws)
+    ws.on('error', (e) => console.warn('WebSocket :', e.message));
     const url   = new URL(req.url, 'http://localhost');
     // Le jeton voyage dans l'en-tête Sec-WebSocket-Protocol, jamais dans l'adresse (qui finit dans les journaux des proxys)
     const token = (req.headers['sec-websocket-protocol'] || '').split(',').map(s => s.trim()).find(s => s !== PROTOCOLE && s.length > 40);
@@ -27,7 +30,11 @@ function init(server) {
     let user;
     try {
       user = await require('../middleware/auth').verifierJeton(token);
-    } catch { user = null; }
+    } catch (e) {
+      // Base injoignable : fermeture sans refuser le jeton, l'application se reconnectera
+      if (!(e instanceof jwt.JsonWebTokenError)) { ws.close(1011, 'Service indisponible'); return; }
+      user = null;
+    }
     if (!user) { ws.close(4002, 'Token invalide'); return; }
 
     ws.userId = user.id;

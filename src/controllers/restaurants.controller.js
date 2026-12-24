@@ -3,6 +3,9 @@ const ws  = require('../websocket/ws_server');
 const { cheminPublic } = require('../middleware/upload');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
+const { illustrer, credits } = require('../services/photos');
+
+const { FRAIS_LIVRAISON, libererLivraisons, libererCommandesServeur } = require('./commandes.controller');
 
 const CATEGORIES = ['Plats', 'Entrées', 'Boissons', 'Desserts', 'Accompagnements', 'Snacks', 'Pizza'];
 const COLONNES_PUBLIQUES = `r.id, r.nom, r.description, r.adresse, r.telephone, r.logo, r.latitude, r.longitude,
@@ -25,7 +28,7 @@ exports.liste = async (req, res) => {
               (SELECT COUNT(*) FROM avis a WHERE a.restaurant_id = r.id) AS nb_avis,
               (SELECT string_agg(DISTINCT m2.categorie, ',') FROM menus m2 WHERE m2.restaurant_id = r.id AND m2.statut = 'actif') AS categories
          FROM restaurants r ${where}
-        ORDER BY r.abonnement DESC, r.note_moyenne DESC, r.nom
+        ORDER BY (r.abonnement = 'premium') DESC, r.note_moyenne DESC, r.nom
         LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );
@@ -33,6 +36,8 @@ exports.liste = async (req, res) => {
     return ok(res, { restaurants: rows, total, page, limit });
   } catch (e) { return fail(res, e); }
 };
+
+exports.creditsPhotos = (req, res) => ok(res, credits);
 
 exports.detail = async (req, res) => {
   try {
@@ -45,7 +50,8 @@ exports.detail = async (req, res) => {
     if (!restaurant) return err(res, 'Restaurant introuvable', 404);
     const [menus] = await db.query("SELECT id, restaurant_id, nom, description, categorie, prix, image, statut FROM menus WHERE restaurant_id = ? AND statut = 'actif' ORDER BY categorie, nom", [id]);
     const [tables] = await db.query('SELECT id, numero, capacite, statut FROM tables_restaurant WHERE restaurant_id = ? ORDER BY numero', [id]);
-    return ok(res, { restaurant, menus, tables });
+    // L'application affiche ces frais avant validation : même valeur que celle facturée
+    return ok(res, { restaurant, menus: illustrer(menus), tables, frais_livraison: FRAIS_LIVRAISON });
   } catch (e) { return fail(res, e); }
 };
 
@@ -57,7 +63,7 @@ exports.menus = async (req, res) => {
     if (CATEGORIES.includes(req.query.categorie)) { sql += ' AND categorie = ?'; params.push(req.query.categorie); }
     sql += ' ORDER BY categorie, nom';
     const [rows] = await db.query(sql, params);
-    return ok(res, rows);
+    return ok(res, illustrer(rows));
   } catch (e) { return fail(res, e); }
 };
 
@@ -102,7 +108,7 @@ exports.modifierMonRestaurant = async (req, res) => {
 exports.mesMenus = async (req, res) => {
   try {
     const [rows] = await db.query('SELECT * FROM menus WHERE restaurant_id = ? ORDER BY categorie, nom', [req.user.restaurant_id]);
-    return ok(res, rows);
+    return ok(res, illustrer(rows));
   } catch (e) { return fail(res, e); }
 };
 
@@ -156,7 +162,7 @@ exports.stats = async (req, res) => {
       `SELECT COUNT(*) AS commandes,
               COALESCE(SUM(CASE WHEN statut <> 'annulee' THEN montant_total END), 0) AS ventes,
               COUNT(DISTINCT client_id) AS clients,
-              COUNT(*) FILTER (WHERE statut IN ('en_preparation','confirmee','en_route')) AS en_cours,
+              COUNT(*) FILTER (WHERE statut IN ('en_preparation','confirmee','prete','en_route')) AS en_cours,
               COUNT(*) FILTER (WHERE created_at::date = CURRENT_DATE) AS commandes_jour,
               COALESCE(SUM(CASE WHEN DATE(created_at) = CURRENT_DATE AND statut <> 'annulee' THEN montant_total END), 0) AS ventes_jour
          FROM commandes WHERE restaurant_id = ?`, [rid]);
@@ -207,7 +213,7 @@ exports.changerStatutEquipe = async (req, res) => {
     if (!['actif', 'suspendu'].includes(statut)) return err(res, 'Statut invalide', 400);
     const id = v.entierPositif(req.params.userId);
     const [[membre]] = id
-      ? await db.query("SELECT id, nom, statut FROM utilisateurs WHERE id = ? AND restaurant_id = ? AND role IN ('serveur','livreur')", [id, req.user.restaurant_id])
+      ? await db.query("SELECT id, nom, role, statut FROM utilisateurs WHERE id = ? AND restaurant_id = ? AND role IN ('serveur','livreur') AND nom_utilisateur NOT LIKE 'supprime-%'", [id, req.user.restaurant_id])
       : [[null]];
     if (!membre) return err(res, "Membre de l'équipe introuvable", 404);
     // Une suspension coupe immédiatement les sessions ouvertes
@@ -215,7 +221,11 @@ exports.changerStatutEquipe = async (req, res) => {
       `UPDATE utilisateurs SET statut = ?${statut === 'suspendu' ? ', token_version = token_version + 1' : ''} WHERE id = ?`,
       [statut, id]
     );
-    if (statut === 'suspendu') ws.deconnecterUtilisateur(id);
+    if (statut === 'suspendu') {
+      ws.deconnecterUtilisateur(id);
+      if (membre.role === 'livreur') await libererLivraisons(id);
+      else await libererCommandesServeur(id);
+    }
     return ok(res, {}, statut === 'actif' ? `${membre.nom} peut maintenant se connecter` : `${membre.nom} a été suspendu`);
   } catch (e) { return fail(res, e); }
 };

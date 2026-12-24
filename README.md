@@ -55,13 +55,28 @@ Le mot de passe (12 caractères minimum) est demandé au clavier. Relancer la co
 
 - **Sénégal** : numéros `+221`, montants en **FCFA**, frais de livraison réglables (`FRAIS_LIVRAISON`, 1 000 FCFA par défaut).
 - Les numéros sont enregistrés sous la forme `+221 77 123 45 67`, quelle que soit l'écriture saisie (`771234567`, `+221771234567`, `00221...`).
-- Inscription dans l'application : **le numéro mobile est confirmé par un code SMS** avant la création du compte (voir ci-dessous).
+- Inscription dans l'application : **l'email ou le numéro mobile est confirmé par un code** (selon `CODE_CANAL`) avant la création du compte (voir ci-dessous).
 - Connexion : nom d'utilisateur, email **ou numéro de téléphone** + mot de passe (`POST /auth/login { nom_utilisateur, mot_de_passe }`).
-- **Mot de passe oublié** : code SMS puis nouveau mot de passe.
+- **Mot de passe oublié** : code par email ou SMS puis nouveau mot de passe.
 - **Suppression du compte** par son titulaire (`DELETE /auth/compte { mot_de_passe }`), exigée par Google Play et l'App Store : données personnelles effacées, commandes conservées sans identité.
 - Les livreurs des **entreprises partenaires** n'ont pas de restaurant : leur compte est créé par l'administration et actif immédiatement.
 - Les livreurs et serveurs choisissent leur restaurant et restent **en attente** jusqu'à validation par ce restaurant (page « Mon équipe » de l'espace web).
 - Les restaurants s'inscrivent depuis l'espace web (fixe ou mobile, sans code SMS) et sont activés par l'administration.
+
+## Code de confirmation : email ou SMS
+
+`CODE_CANAL` choisit le canal, sans changer l'application : elle demande `GET /api/auth/code/canal` et affiche le bon écran.
+
+| Variable | Rôle |
+|---|---|
+| `CODE_CANAL` | `email` ou `sms` (par défaut) |
+| `BREVO_API_KEY` | clé API v3 Brevo. Sans clé, hors production : simulation, code `123456` |
+| `EMAIL_EXPEDITEUR` | adresse d'expédition validée dans Brevo |
+| `EMAIL_NOM` | nom affiché (défaut `MATAMANI`) |
+
+Routes : `POST /api/auth/code/envoyer { email ou telephone, objet }` puis `POST /api/auth/code/verifier { email ou telephone, objet, code }`.
+Par email, l'API crée un code à 6 chiffres et n'enregistre que son empreinte : 15 minutes, 5 essais, usage unique, mêmes limites d'envoi que les SMS.
+Avec `CODE_CANAL=email`, l'email est obligatoire à l'inscription dans l'application et le numéro de téléphone n'est pas vérifié.
 
 ## Codes SMS (DexNotify)
 
@@ -88,11 +103,25 @@ Configuration (`.env`) :
 
 `GET /api/health` indique le mode SMS : `simulation`, `staging` ou `production`.
 
+## Étapes d'une commande
+
+Une commande n'avance que dans cet ordre ; tout autre changement est refusé (409), même simultané.
+
+| Type | Étapes |
+|---|---|
+| Livraison | en préparation → confirmée (restaurant) → en route (livreur) → terminée (livreur) |
+| À emporter | en préparation → confirmée → prête (client prévenu) → terminée |
+| Sur place | en préparation → confirmée (transmise au serveur, table occupée) → servie → clôturée (table libérée) |
+
+- Le client peut annuler (`PUT /commandes/:id/annuler`) tant que le restaurant n'a pas accepté.
+- Le restaurant peut refuser ou annuler jusqu'à la fin (sauf une commande servie), et reprendre une livraison à un livreur empêché (`en_route` → `confirmee`).
+- Livreur suspendu : ses livraisons sont reproposées. Restaurant suspendu : ses commandes en attente sont annulées et les clients prévenus.
+
 ## Flux principaux
 
 **Commande sur place** : le client commande (avec sa table) → le restaurant reçoit une notification en direct et voit le détail (photo, téléphone, plats, note) → il l'envoie à un serveur (`PUT /commandes/:id/envoyer-serveur`) → le serveur reçoit la commande détaillée et la marque servie puis clôturée.
 
-**Livraison** : le client partage son adresse et sa position GPS → les livreurs en ligne du restaurant sont notifiés. Si le restaurant n'a aucun livreur actif, ce sont les livreurs en ligne des entreprises de livraison partenaires qui sont notifiés et peuvent accepter la livraison → un seul peut accepter → itinéraire jusqu'au client, position du livreur transmise au client en direct (`PUT /livreur/position`) → livraison validée une seule fois.
+**Livraison** : le client partage son adresse et sa position GPS → le restaurant accepte → les livreurs en ligne du restaurant sont notifiés. Si le restaurant n'a aucun livreur actif, ce sont les livreurs en ligne des entreprises de livraison partenaires qui sont notifiés et peuvent accepter la livraison → un seul peut accepter → itinéraire jusqu'au client, position du livreur transmise au client en direct (`PUT /livreur/position`) → livraison validée une seule fois.
 
 ## Sécurité
 
@@ -130,7 +159,7 @@ Les documents sont enregistrés dans `uploads_prives/livreurs/`, jamais servi pu
 
 ## WebSocket
 
-`ws://hote:4000/ws?token=JWT`
+`ws://hote:4000/ws`, avec les sous-protocoles `matamani` et le jeton JWT (en-tête `Sec-WebSocket-Protocol`)
 
 | Message | Destinataire |
 |---|---|
@@ -149,7 +178,7 @@ Les documents sont enregistrés dans `uploads_prives/livreurs/`, jamais servi pu
 - **Journaux du proxy** : le jeton du temps réel voyage dans l'en-tête `Sec-WebSocket-Protocol`, jamais dans l'adresse. Ne journalisez pas les en-têtes d'authentification.
 - **Base de données** : utilisez un compte PostgreSQL dédié, propriétaire de la base `matamani`, et non `postgres`. Sauvegarde : `pg_dump -Fc matamani > matamani.dump`.
 - **Comptes de démonstration** : `npm run db:seed` et `npm run db:demo` créent des comptes aux mots de passe connus ; ils refusent de s'exécuter en production. Créez le compte administrateur réel autrement et ne gardez aucun compte de démonstration.
-- **Fichiers** : les images publiques sont dans `uploads/`. Les documents des livreurs (justificatif d'inscription, matricule, plaque, véhicule) sont dans `uploads_prives/`, jamais servi publiquement : sauvegardez ce dossier avec la base et n'exposez-le pas depuis le proxy.
+- **Fichiers** : les images publiques sont dans `uploads/`. Les documents des livreurs (justificatif d'inscription, matricule, plaque, véhicule) sont dans `uploads_prives/`, jamais servi publiquement : ne l'exposez pas depuis le proxy. Tous sont aussi copiés dans la base (tables `fichiers` et `documents_prives`) : une sauvegarde de la base suffit, et elle est aussi confidentielle que ces documents.
 - **Protections en place** : mots de passe hachés (bcrypt), blocage temporaire après des échecs de connexion, limites de requêtes, requêtes SQL paramétrées, contrôle du contenu réel des fichiers envoyés, prix recalculés côté serveur, jetons révoqués à la déconnexion et au changement de mot de passe, protection CSRF et en-têtes de sécurité sur le site web, origine des navigateurs contrôlée pour l'API et le temps réel.
 
 ## Déploiement sur Render

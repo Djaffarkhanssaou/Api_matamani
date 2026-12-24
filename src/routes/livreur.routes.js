@@ -10,6 +10,7 @@ router.put('/statut-presence',        L, ctrl.changerPresence);
 router.get('/gains',                  L, ctrl.gains);
 router.put('/position',               L, ctrl.position);
 router.put('/commandes/:id/accepter', L, ctrl.accepterLivraison);
+router.put('/commandes/:id/arrive',   L, ctrl.arrive);
 router.put('/commandes/:id/livree',   L, ctrl.marquerLivree);
 
 module.exports = router;

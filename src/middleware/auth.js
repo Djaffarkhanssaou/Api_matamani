@@ -51,7 +51,12 @@ const auth = (rolesPermis = []) => async (req, res, next) => {
       return res.status(403).json({ success: false, code: 'MDP_PROVISOIRE', message: 'Vous devez d\'abord changer votre mot de passe provisoire' });
     req.user = user;
     next();
-  } catch {
+  } catch (e) {
+    // Base momentanément injoignable : la session reste valable, l'application ne doit pas se déconnecter
+    if (!(e instanceof jwt.JsonWebTokenError)) {
+      console.error(`[${new Date().toISOString()}]`, e);
+      return res.status(503).json({ success: false, message: 'Le service est momentanément indisponible. Réessayez dans un instant.' });
+    }
     return res.status(401).json({ success: false, message: 'Session expirée, veuillez vous reconnecter' });
   }
 };
