@@ -2,7 +2,7 @@ const multer = require('multer');
 const path   = require('path');
 const fs     = require('fs');
 const crypto = require('crypto');
-const { enregistrer } = require('../services/fichiers');
+const { enregistrer, supprimer, enregistrerPrive, supprimerPrive } = require('../services/fichiers');
 const { fail } = require('../utils/response');
 
 const IMAGES    = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' };
@@ -64,6 +64,29 @@ const contenuValide = (fichier) => {
   }
 };
 
+// Adresse /uploads/... d'un fichier public ; null pour un document privé
+const adressePublique = (f) => {
+  const relatif = path.relative(DOSSIER_PUBLIC, f.path);
+  return relatif.startsWith('..') || path.isAbsolute(relatif) ? null : `/uploads/${relatif.split(path.sep).join('/')}`;
+};
+
+const effacerPrive = (nom) => {
+  if (!nom) return;
+  fs.unlink(path.join(DOSSIER_PRIVE, path.basename(nom)), () => {});
+  supprimerPrive(nom).catch(e => console.error('Document non effacé :', e.message));
+};
+
+// Demande refusée : les fichiers reçus sont retirés du disque et de la base
+const effacerEnvoi = (req) => {
+  const fichiers = [...(req.file ? [req.file] : []), ...Object.values(req.files || {}).flat()];
+  for (const f of fichiers) {
+    const chemin = adressePublique(f);
+    if (!chemin) { effacerPrive(f.filename); continue; }
+    fs.unlink(f.path, () => {});
+    supprimer(chemin).catch(e => console.error('Image non effacée :', e.message));
+  }
+};
+
 const verifierFichiers = async (req, res, next) => {
   const fichiers = [];
   if (req.file) fichiers.push(req.file);
@@ -75,11 +98,12 @@ const verifierFichiers = async (req, res, next) => {
   }
   try {
     for (const f of fichiers) {
-      const relatif = path.relative(DOSSIER_PUBLIC, f.path);
-      if (!relatif.startsWith('..') && !path.isAbsolute(relatif)) await enregistrer(`/uploads/${relatif.split(path.sep).join('/')}`, f.path);
+      const chemin = adressePublique(f);
+      if (chemin) await enregistrer(chemin, f.path);
+      else await enregistrerPrive(f.filename, f.path);
     }
   } catch (e) {
-    fichiers.forEach(f => fs.unlink(f.path, () => {}));
+    effacerEnvoi(req);
     return fail(res, e);
   }
   next();
@@ -115,5 +139,7 @@ module.exports = {
   ])),
   DOSSIER_PRIVE,
   DOSSIER_PUBLIC,
+  effacerPrive,
+  effacerEnvoi,
   cheminPublic: (dest, fichier) => (fichier ? `/uploads/${dest}/${fichier.filename}` : null),
 };

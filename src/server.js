@@ -147,6 +147,8 @@ async function demarrer() {
   // Confort : un échec ici ne doit pas empêcher l'API de démarrer
   try {
     await require('./services/photos').completerRestaurants(db);
+    const { DOSSIER_PUBLIC, DOSSIER_PRIVE } = require('./middleware/upload');
+    await require('./services/fichiers').importer(db, DOSSIER_PUBLIC, DOSSIER_PRIVE);
     await require('./services/fichiers').nettoyer(db);
   } catch (e) { console.error('Photos :', e.message); }
   server.listen(PORT, () => {

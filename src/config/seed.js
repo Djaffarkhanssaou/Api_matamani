@@ -57,7 +57,7 @@ async function seed() {
   console.log('Insertion des données de démonstration...');
   const h = (p) => bcrypt.hashSync(p, 12);
 
-  const TABLES = ['reclamations', 'avis', 'promotions', 'evenements', 'notifications', 'commande_items',
+  const TABLES = ['fichiers', 'documents_prives', 'reclamations', 'avis', 'promotions', 'evenements', 'notifications', 'commande_items',
     'commandes', 'reservations', 'publicites', 'menus', 'tables_restaurant', 'livreurs_profil',
     'ws_sessions', 'verifications_telephone', 'verifications_email', 'utilisateurs', 'restaurants', 'entreprises_livraison'];
   await conn.beginTransaction();

@@ -1,5 +1,3 @@
-const fs  = require('fs');
-const path = require('path');
 const db  = require('../config/database');
 const ws  = require('../websocket/ws_server');
 const { ok, err, fail } = require('../utils/response');
@@ -211,11 +209,11 @@ exports.position = async (req, res) => {
 };
 
 // ── Vérification du livreur d'une entreprise partenaire ──────────────────────
-const supprimerPrive = (nom) => { if (nom) fs.unlink(path.join(require('../middleware/upload').DOSSIER_PRIVE, path.basename(nom)), () => {}); };
-const nettoyerEnvoi = (req) => Object.values(req.files || {}).flat().forEach(f => fs.unlink(f.path, () => {}));
+const { effacerPrive, effacerEnvoi: nettoyerEnvoi } = require('../middleware/upload');
 
 // Le livreur envoie son matricule, sa plaque, son véhicule et les trois documents ; l'administration les contrôle
 exports.soumettreVerification = async (req, res) => {
+  let enregistre = false;
   try {
     if (!req.user.entreprise_id) { nettoyerEnvoi(req); return err(res, 'Réservé aux livreurs des entreprises partenaires', 403); }
     const [[profil]] = await db.query('SELECT * FROM livreurs_profil WHERE utilisateur_id = ?', [req.user.id]);
@@ -239,21 +237,21 @@ exports.soumettreVerification = async (req, res) => {
       nettoyerEnvoi(req);
       return err(res, 'Les trois documents sont obligatoires : pièce de matricule, photo de la plaque et photo du véhicule', 400);
     }
-    // Les anciens fichiers remplacés sont supprimés
-    if (f.piece)    supprimerPrive(profil.document_id);
-    if (f.plaque)   supprimerPrive(profil.photo_plaque);
-    if (f.vehicule) supprimerPrive(profil.photo_vehicule);
-
     await db.query(
       `UPDATE livreurs_profil SET matricule = ?, immatriculation = ?, vehicule = ?, document_id = ?, photo_plaque = ?,
               photo_vehicule = ?, verification = 'en_attente', motif_refus = NULL WHERE utilisateur_id = ?`,
       [matricule, immatriculation, vehicule, piece, plaque, vehPhoto, req.user.id]
     );
+    enregistre = true;
+    // Les anciens fichiers remplacés sont supprimés
+    if (f.piece)    effacerPrive(profil.document_id);
+    if (f.plaque)   effacerPrive(profil.photo_plaque);
+    if (f.vehicule) effacerPrive(profil.photo_vehicule);
     const [admins] = await db.query("SELECT id FROM utilisateurs WHERE role = 'admin' AND statut = 'actif'");
     await Promise.all(admins.map(a => ws.creerNotification({
       destinataireId: a.id, type: 'validation_compte', titre: 'Livreur à vérifier',
       message: `${req.user.nom} (entreprise partenaire) a envoyé ses documents`, refId: req.user.id, refType: 'utilisateur',
     })));
     return ok(res, { verification: 'en_attente' }, 'Documents envoyés. MATAMANI va les vérifier.');
-  } catch (e) { nettoyerEnvoi(req); return fail(res, e); }
+  } catch (e) { if (!enregistre) nettoyerEnvoi(req); return fail(res, e); }
 };

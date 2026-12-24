@@ -4,7 +4,7 @@ const fs     = require('fs');
 const db     = require('../config/database');
 const ws     = require('../websocket/ws_server');
 const { JWT_OPTIONS } = require('../middleware/auth');
-const { cheminPublic } = require('../middleware/upload');
+const { cheminPublic, effacerPrive, effacerEnvoi } = require('../middleware/upload');
 const { photoRestaurant } = require('../services/photos');
 const fichiersBase = require('../services/fichiers');
 const { ok, err, fail } = require('../utils/response');
@@ -49,12 +49,7 @@ const profilPublic = (u) => ({
   } : {}),
 });
 
-const supprimerFichiers = (req) => {
-  const fichiers = [];
-  if (req.file) fichiers.push(req.file);
-  if (req.files) Object.values(req.files).flat().forEach(f => fichiers.push(f));
-  fichiers.forEach(f => fs.unlink(f.path, () => {}));
-};
+const supprimerFichiers = effacerEnvoi;
 
 // Contrôles communs à toutes les inscriptions.
 // mobile : les comptes de l'application reçoivent leurs codes par SMS, un numéro mobile est exigé.
@@ -389,10 +384,7 @@ exports.supprimerCompte = async (req, res) => {
         `UPDATE livreurs_profil SET immatriculation = NULL, matricule = NULL, document_id = NULL, photo_plaque = NULL,
                 photo_vehicule = NULL, verification = 'a_completer', motif_refus = NULL, statut_presence = 'hors_ligne'
           WHERE utilisateur_id = ?`, [user.id]);
-      const path = require('path');
-      const { DOSSIER_PRIVE } = require('../middleware/upload');
-      [livreur.document_id, livreur.photo_plaque, livreur.photo_vehicule].filter(Boolean)
-        .forEach(nom => fs.unlink(path.join(DOSSIER_PRIVE, path.basename(nom)), () => {}));
+      [livreur.document_id, livreur.photo_plaque, livreur.photo_vehicule].forEach(effacerPrive);
     }
     await libererCommandesServeur(user.id);
     ws.deconnecterUtilisateur(user.id);

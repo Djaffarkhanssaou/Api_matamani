@@ -1,5 +1,4 @@
 const path = require('path');
-const fs = require('fs');
 const bcrypt = require('bcryptjs');
 const db  = require('../config/database');
 const ws  = require('../websocket/ws_server');
@@ -316,10 +315,15 @@ exports.documentLivreur = async (req, res) => {
     if (!colonne) return err(res, 'Type de document invalide', 400);
     const l = await chargerLivreurPartenaire(v.entierPositif(req.params.id));
     if (!l || !l[colonne]) return err(res, 'Document introuvable', 404);
-    const fichier = path.join(require('../middleware/upload').DOSSIER_PRIVE, path.basename(l[colonne]));
-    if (!fs.existsSync(fichier)) return err(res, 'Document introuvable', 404);
-    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
-    return res.sendFile(fichier);
+    const { TYPES, lirePrive } = require('../services/fichiers');
+    const contenu = await lirePrive(l[colonne]);
+    if (!contenu) return err(res, 'Document introuvable', 404);
+    res.set({
+      'Content-Type': TYPES[path.extname(l[colonne]).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.send(contenu);
   } catch (e) { return fail(res, e); }
 };
 

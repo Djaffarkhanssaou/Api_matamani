@@ -331,10 +331,18 @@ CREATE TABLE IF NOT EXISTS verifications_email (
 );
 
 -- Images publiques (plats, restaurants, profils) : copie dans la base, car le disque de l'hébergeur
--- gratuit est vidé à chaque redémarrage. Jamais les pièces d'identité ni les documents des livreurs.
+-- gratuit est vidé à chaque redémarrage. Les documents des livreurs vont dans documents_prives.
 CREATE TABLE IF NOT EXISTS fichiers (
   id         SERIAL PRIMARY KEY,
   chemin     VARCHAR(255) NOT NULL UNIQUE,
+  contenu    BYTEA NOT NULL,
+  created_at TIMESTAMP DEFAULT LOCALTIMESTAMP
+);
+
+-- Documents des livreurs (pièce, plaque, véhicule) : jamais servis publiquement, lus par l'administration seulement
+CREATE TABLE IF NOT EXISTS documents_prives (
+  id         SERIAL PRIMARY KEY,
+  nom        VARCHAR(255) NOT NULL UNIQUE,
   contenu    BYTEA NOT NULL,
   created_at TIMESTAMP DEFAULT LOCALTIMESTAMP
 );
