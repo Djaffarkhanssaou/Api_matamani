@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS entreprises_livraison (
 
 CREATE TABLE IF NOT EXISTS utilisateurs (
   id                  SERIAL PRIMARY KEY,
-  role                VARCHAR(12)  NOT NULL CHECK (role IN ('admin','restaurant','client','livreur','serveur')),
+  role                VARCHAR(12)  NOT NULL CHECK (role IN ('admin','restaurant','client','livreur','serveur','personnel')),
   nom                 VARCHAR(100) NOT NULL,
   nom_utilisateur     VARCHAR(50)  NOT NULL,
   email               VARCHAR(150) NULL,
@@ -314,6 +314,18 @@ BEGIN
   END IF;
 END $$;
 ALTER TABLE utilisateurs ADD COLUMN IF NOT EXISTS email_verifie SMALLINT NOT NULL DEFAULT 0;
+
+-- Personnel d'un restaurant (gérant, réceptionniste, comptable...) : les droits du poste sont dans src/services/acces.js
+ALTER TABLE utilisateurs ADD COLUMN IF NOT EXISTS poste VARCHAR(20) NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'utilisateurs'::regclass AND conname = 'utilisateurs_role_check'
+                    AND pg_get_constraintdef(oid) LIKE '%personnel%') THEN
+    ALTER TABLE utilisateurs DROP CONSTRAINT IF EXISTS utilisateurs_role_check;
+    ALTER TABLE utilisateurs ADD CONSTRAINT utilisateurs_role_check
+      CHECK (role IN ('admin','restaurant','client','livreur','serveur','personnel'));
+  END IF;
+END $$;
 
 -- Codes envoyés par email : créés et vérifiés par l'API, seule leur empreinte est enregistrée
 CREATE TABLE IF NOT EXISTS verifications_email (

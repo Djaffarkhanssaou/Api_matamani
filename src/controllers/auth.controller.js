@@ -3,7 +3,7 @@ const jwt    = require('jsonwebtoken');
 const fs     = require('fs');
 const db     = require('../config/database');
 const ws     = require('../websocket/ws_server');
-const { JWT_OPTIONS } = require('../middleware/auth');
+const { JWT_OPTIONS, serveurAutorise } = require('../middleware/auth');
 const { cheminPublic, effacerPrive, effacerEnvoi } = require('../middleware/upload');
 const { photoRestaurant } = require('../services/photos');
 const fichiersBase = require('../services/fichiers');
@@ -12,6 +12,7 @@ const v = require('../utils/validation');
 const tel = require('../utils/telephone');
 const verification = require('./verification.controller');
 const { libererCommandesServeur } = require('./commandes.controller');
+const { nomPoste, droitsDuPoste } = require('../services/acces');
 
 const BCRYPT_COUT     = 12;
 const MAX_TENTATIVES  = 5;
@@ -39,6 +40,7 @@ const profilPublic = (u) => ({
   entreprise_id: u.entreprise_id || null,
   entreprise_nom: u.entreprise_nom || null,
   mot_de_passe_provisoire: !!u.mdp_provisoire,
+  ...(u.role === 'personnel' ? { poste: u.poste, poste_nom: nomPoste(u.poste), droits: droitsDuPoste(u.poste) } : {}),
   ...(u.role === 'livreur' ? {
     verification: u.verification || null,
     motif_refus: u.motif_refus || null,
@@ -89,7 +91,7 @@ exports.login = async (req, res) => {
     const telephoneSaisi = tel.estValide(identifiant) ? tel.normaliser(identifiant) : null;
 
     const [[user]] = await db.query(
-      `SELECT u.*, r.id AS rest_id, r.nom AS rest_nom, r2.nom AS resto_attache,
+      `SELECT u.*, r.id AS rest_id, r.nom AS rest_nom, r2.nom AS resto_attache, r2.statut AS resto_statut,
               e.nom AS entreprise_nom, e.statut AS entreprise_statut,
               lp.verification, lp.motif_refus, lp.matricule, lp.immatriculation, lp.vehicule,
               lp.document_id, lp.photo_plaque, lp.photo_vehicule
@@ -125,6 +127,10 @@ exports.login = async (req, res) => {
     if (user.statut === 'suspendu')   return err(res, 'Votre compte est suspendu. Contactez le support.', 403);
     if (user.entreprise_id && user.entreprise_statut !== 'actif')
       return err(res, 'Votre entreprise de livraison est suspendue. Contactez le support.', 403);
+
+    if ((user.role === 'personnel' && user.resto_statut !== 'actif')
+      || (user.role === 'serveur' && !(await serveurAutorise(user.id, user.resto_statut))))
+      return err(res, "Ce restaurant n'est pas actif. Contactez son propriétaire.", 403);
 
     await db.query('UPDATE utilisateurs SET derniere_connexion = LOCALTIMESTAMP WHERE id = ?', [user.id]);
 
@@ -195,8 +201,8 @@ exports.register = async (req, res) => {
 
     if (role !== 'client') {
       const libelle = role === 'livreur' ? 'livreur' : 'serveur';
-      await ws.creerNotification({
-        destinataireId: restaurant.proprietaire_id, restaurantId, type: 'validation_compte',
+      await ws.notifierProprietaireRestaurant(restaurantId, {
+        type: 'validation_compte',
         titre: `Nouveau ${libelle} à valider`,
         message: `${id.nom} (${id.telephone}) souhaite rejoindre votre équipe.`,
         refId: newId, refType: 'utilisateur',
@@ -251,7 +257,7 @@ exports.me = async (req, res) => {
     const [[user]] = await db.query(
       `SELECT u.id, u.role, u.nom, u.nom_utilisateur, u.email, u.telephone, u.avatar, u.statut,
               CASE WHEN u.role = 'restaurant' THEN r2.id ELSE u.restaurant_id END AS restaurant_id,
-              COALESCE(r.nom, r2.nom) AS restaurant_nom, u.entreprise_id, e.nom AS entreprise_nom, u.mdp_provisoire,
+              COALESCE(r.nom, r2.nom) AS restaurant_nom, u.entreprise_id, e.nom AS entreprise_nom, u.mdp_provisoire, u.poste,
               lp.verification, lp.motif_refus, lp.matricule, lp.immatriculation, lp.vehicule,
               lp.document_id, lp.photo_plaque, lp.photo_vehicule
          FROM utilisateurs u
@@ -277,7 +283,7 @@ exports.modifierProfil = async (req, res) => {
     }
     if (req.body.telephone !== undefined) {
       const numero = v.telephone(req.body.telephone);
-      const mobile = !['restaurant', 'admin'].includes(req.user.role);
+      const mobile = !['restaurant', 'admin', 'personnel'].includes(req.user.role);
       if (mobile ? !v.mobileValide(numero) : !v.telephoneValide(numero)) {
         supprimerFichiers(req); return err(res, mobile ? v.MESSAGE_MOBILE : v.MESSAGE_TEL, 400);
       }

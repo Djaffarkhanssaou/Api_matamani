@@ -8,7 +8,7 @@ router.get ('/mes-avis',             auth(['client']), ctrl.mesAvis);
 router.get ('/commandes-sans-avis',  auth(['client']), ctrl.commandesSansAvis);
 
 // Disponibilité et prix des plats
-router.put('/restaurant/menus/:id/disponibilite', auth(['restaurant']), ctrl.changerDisponibilite);
-router.put('/restaurant/menus/:id/prix',          auth(['restaurant']), ctrl.modifierPrix);
+router.put('/restaurant/menus/:id/disponibilite', auth(['restaurant'], 'plats.disponibilite'), ctrl.changerDisponibilite);
+router.put('/restaurant/menus/:id/prix',          auth(['restaurant'], 'plats.gerer'), ctrl.modifierPrix);
 
 module.exports = router;

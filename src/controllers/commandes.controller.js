@@ -2,6 +2,7 @@ const db  = require('../config/database');
 const ws  = require('../websocket/ws_server');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
+const { peut, masquerContacts } = require('../services/acces');
 const { verifierPromo, trouverPromoParCode } = require('./promotions.controller');
 
 const TYPES     = ['livraison', 'a_emporter', 'sur_place'];
@@ -80,7 +81,7 @@ function peutVoir(u, c, partenaireDispo = false) {
     return c.type === 'livraison' && (c.livreur_id === u.id || (c.livreur_id === null && c.statut === 'confirmee' && partenaireDispo));
   }
   if (u.restaurant_id != c.restaurant_id) return false;
-  if (u.role === 'restaurant') return true;
+  if (peut(u, 'commandes.voir')) return true;
   if (u.role === 'serveur') return c.type === 'sur_place' || c.serveur_id === u.id;
   if (u.role === 'livreur') return c.type === 'livraison' && (c.livreur_id === u.id || (c.livreur_id === null && c.statut === 'confirmee'));
   return false;
@@ -355,7 +356,7 @@ exports.detail = async (req, res) => {
       ? await restaurantSansLivreur(commande.restaurant_id) : false;
     if (!peutVoir(req.user, commande, partenaireDispo)) return err(res, 'Commande introuvable', 404);
     // Rétrocompatibilité : l'ancien format renvoyait { commande, items }
-    return ok(res, { commande, items: commande.items });
+    return ok(res, { commande: masquerContacts(req.user, commande), items: commande.items });
   } catch (e) { return fail(res, e); }
 };
 
@@ -373,11 +374,15 @@ exports.changerStatut = async (req, res) => {
     if (u.role === 'serveur' && (commande.type !== 'sur_place' || commande.serveur_id !== u.id))
       return err(res, "Cette commande n'est pas assignée à votre service", 403);
 
+    // La cuisine signale seulement qu'une commande est prête
+    if (u.role === 'personnel' && !peut(u, 'commandes.gerer') && statut !== 'prete')
+      return err(res, 'Votre poste permet seulement de signaler une commande prête', 403);
+
     const possibles = (u.role === 'serveur' ? ETAPES_SERVEUR : ETAPES[commande.type])[commande.statut] || [];
     if (!possibles.includes(statut))
       return err(res, `Une commande ${LIBELLES_STATUT[commande.statut]} ne peut pas passer à « ${LIBELLES_STATUT[statut]} »`, 409);
 
-    if (!(await appliquerStatut(commande, statut, u.role)))
+    if (!(await appliquerStatut(commande, statut, u.role === 'personnel' ? 'restaurant' : u.role)))
       return err(res, 'Cette commande vient de changer. Actualisez la page.', 409);
     return ok(res, { commande_id: commande.id, statut }, 'Statut mis à jour');
   } catch (e) { return fail(res, e); }
@@ -469,7 +474,7 @@ exports.commandesRestaurant = async (req, res) => {
         LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );
-    return ok(res, rows);
+    return ok(res, rows.map((c) => masquerContacts(req.user, c)));
   } catch (e) { return fail(res, e); }
 };
 

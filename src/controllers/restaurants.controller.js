@@ -3,6 +3,7 @@ const ws  = require('../websocket/ws_server');
 const { cheminPublic } = require('../middleware/upload');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
+const { peut } = require('../services/acces');
 const { illustrer, credits } = require('../services/photos');
 
 const { FRAIS_LIVRAISON, libererLivraisons, libererCommandesServeur } = require('./commandes.controller');
@@ -203,6 +204,10 @@ exports.equipe = async (req, res) => {
         ORDER BY array_position(ARRAY['en_attente','actif','suspendu']::varchar[], u.statut), u.role, u.nom`,
       [req.user.restaurant_id]
     );
+    // Sans le droit « équipe » : seulement les serveurs à qui transmettre une commande, sans leurs coordonnées
+    if (!peut(req.user, 'equipe'))
+      return ok(res, rows.filter((m) => m.role === 'serveur' && m.statut === 'actif')
+        .map(({ id, role, nom, avatar, statut, commandes_en_cours }) => ({ id, role, nom, avatar, statut, commandes_en_cours })));
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 };
