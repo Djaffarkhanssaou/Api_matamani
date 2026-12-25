@@ -199,6 +199,7 @@ exports.libererCommandesServeur = libererCommandesServeur;
 exports.annulerCommandesEnAttente = annulerCommandesEnAttente;
 exports.FRAIS_LIVRAISON = FRAIS_LIVRAISON;
 exports.chargerCommande = chargerCommande;
+exports.peutVoir = peutVoir;
 exports.restaurantSansLivreur = restaurantSansLivreur;
 exports.SANS_LIVREUR_PROPRE = SANS_LIVREUR_PROPRE;
 exports.notifierChangement = notifierChangement;

@@ -107,6 +107,7 @@ app.use('/api/livreur',       require('./routes/livreur.routes'));
 app.use('/api/admin',         require('./routes/admin.routes'));
 app.use('/api/evenements',    require('./routes/evenements.routes'));
 app.use('/api/promotions',    require('./routes/promotions.routes'));
+app.use('/api/publicites',    require('./routes/publicites.routes'));
 app.use('/api/reclamations',  require('./routes/reclamations.routes'));
 app.use('/api',               require('./routes/avis.routes'));
 
@@ -151,6 +152,7 @@ async function demarrer() {
     await require('./services/fichiers').importer(db, DOSSIER_PUBLIC, DOSSIER_PRIVE);
     await require('./services/fichiers').nettoyer(db);
   } catch (e) { console.error('Photos :', e.message); }
+  require('./services/taches').demarrer();
   server.listen(PORT, () => {
     console.log(`MATAMANI API démarrée sur le port ${PORT}`);
     console.log(`  REST      : http://localhost:${PORT}/api`);

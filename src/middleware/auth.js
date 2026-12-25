@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const db  = require('../config/database');
 const { droitsDuPoste, peut } = require('../services/acces');
+const { suivre } = require('../services/journal');
 
 const JWT_OPTIONS = { algorithms: ['HS256'], issuer: 'matamani-api' };
 
@@ -66,6 +67,7 @@ const auth = (rolesPermis = [], ...droits) => async (req, res, next) => {
     if (user.mdp_provisoire && !ROUTES_MDP_PROVISOIRE.includes(req.originalUrl.split('?')[0].replace(/\/+$/, '')))
       return res.status(403).json({ success: false, code: 'MDP_PROVISOIRE', message: 'Vous devez d\'abord changer votre mot de passe provisoire' });
     req.user = user;
+    await suivre(req, res);
     next();
   } catch (e) {
     // Base momentanément injoignable : la session reste valable, l'application ne doit pas se déconnecter
