@@ -441,6 +441,17 @@ CREATE TABLE IF NOT EXISTS avis_signalements (
   CONSTRAINT uq_signalement UNIQUE (avis_id, client_id)
 );
 
+-- ── Téléphones à prévenir même application fermée (services/push.js) ──
+-- token_version : celle de la session au moment de l'enregistrement ; une session fermée ne reçoit plus rien
+CREATE TABLE IF NOT EXISTS appareils (
+  id             SERIAL PRIMARY KEY,
+  utilisateur_id INT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+  jeton          VARCHAR(500) NOT NULL UNIQUE,
+  token_version  INT NOT NULL,
+  vu_at          TIMESTAMP DEFAULT LOCALTIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_appareils_utilisateur ON appareils (utilisateur_id);
+
 -- Déclencheurs updated_at
 DO $$
 DECLARE t TEXT;

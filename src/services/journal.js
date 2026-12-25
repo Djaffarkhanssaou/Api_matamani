@@ -86,7 +86,7 @@ const ACTIONS = {
   'POST /api/auth/logout': ['Déconnexion'],
 };
 // Trop fréquent ou sans intérêt pour le suivi
-const IGNOREES = new Set(['PUT /api/livreur/position', 'PUT /api/livreur/statut-presence', 'PUT /api/notifications/tout-lire',
+const IGNOREES = new Set(['POST /api/auth/appareil', 'PUT /api/livreur/position', 'PUT /api/livreur/statut-presence', 'PUT /api/notifications/tout-lire',
   'PUT /api/notifications/:id/lue', 'DELETE /api/notifications/:id', 'DELETE /api/auth/compte']);
 
 const lire = async (type, id) => {

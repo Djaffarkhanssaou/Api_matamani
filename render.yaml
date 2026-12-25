@@ -42,6 +42,9 @@ services:
         sync: false
       - key: EMAIL_EXPEDITEUR
         sync: false
+      # Notifications application fermée : clé privée Firebase (fichier JSON)
+      - key: FIREBASE_COMPTE_SERVICE
+        sync: false
       - key: DEXNOTIFY_API_KEY
         sync: false
       - key: DEXNOTIFY_SENDER

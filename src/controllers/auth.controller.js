@@ -9,6 +9,7 @@ const { photoRestaurant } = require('../services/photos');
 const fichiersBase = require('../services/fichiers');
 const { ok, err, fail } = require('../utils/response');
 const journal = require('../services/journal');
+const push = require('../services/push');
 const v = require('../utils/validation');
 const tel = require('../utils/telephone');
 const verification = require('./verification.controller');
@@ -345,6 +346,16 @@ exports.logout = async (req, res) => {
   } catch (e) { return fail(res, e); }
 };
 
+// Téléphone à prévenir même quand l'application est fermée
+exports.enregistrerAppareil = async (req, res) => {
+  try {
+    const jeton = typeof req.body.jeton === 'string' ? req.body.jeton : '';
+    if (!/^[\w:-]{20,500}$/.test(jeton)) return err(res, 'Appareil invalide', 400);
+    await push.enregistrer(req.user.id, jeton);
+    return ok(res, {}, 'Appareil enregistré');
+  } catch (e) { return fail(res, e); }
+};
+
 // Liste publique minimale pour l'inscription des livreurs et serveurs
 exports.restaurantsInscription = async (req, res) => {
   try {
@@ -379,6 +390,7 @@ exports.supprimerCompte = async (req, res) => {
     );
     await db.query("UPDATE reservations SET statut = 'annulee' WHERE client_id = ? AND statut IN ('en_attente','confirmee')", [user.id]);
     await db.query('DELETE FROM notifications WHERE destinataire_id = ?', [user.id]);
+    await db.query('DELETE FROM appareils WHERE utilisateur_id = ?', [user.id]);
     // L'historique garde ses actions, sans son nom
     await db.query("UPDATE journal_actions SET nom = 'Compte supprimé' WHERE utilisateur_id = ?", [user.id]);
     await db.query("UPDATE journal_actions SET detail = 'Compte supprimé' WHERE cible_type = 'utilisateur' AND cible_id = ?", [user.id]);

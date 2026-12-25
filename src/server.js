@@ -113,7 +113,7 @@ app.use('/api',               require('./routes/avis.routes'));
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'MATAMANI API', version: '1.2.0', canal_code: process.env.CODE_CANAL === 'email' ? 'email' : 'sms',
-    sms: require('./services/sms').etat(), email: require('./services/email').etat(), timestamp: new Date().toISOString() });
+    sms: require('./services/sms').etat(), email: require('./services/email').etat(), push: require('./services/push').etat(), timestamp: new Date().toISOString() });
 });
 
 app.use((req, res) => {

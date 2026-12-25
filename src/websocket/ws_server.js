@@ -1,6 +1,7 @@
 const { WebSocketServer, WebSocket } = require('ws');
 const jwt = require('jsonwebtoken');
 const { peut, masquerContacts, postesAvec, DROITS_MESSAGES, DROITS_NOTIFICATIONS } = require('../services/acces');
+const push = require('../services/push');
 const clients = new Map();
 let wss;
 
@@ -161,6 +162,7 @@ async function creerNotification({ destinataireId, restaurantId = null, type, ti
     ref_id: refId, ref_type: refType, lue: 0, created_at: new Date().toISOString(),
   };
   sendToUser(destinataireId, { type: 'NEW_NOTIFICATION', notification: notif });
+  push.envoyer(notif); // sans attendre : la réponse de l'API ne dépend pas de Google
   return notif;
 }
 
