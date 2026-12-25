@@ -42,6 +42,7 @@ router.get ('/restaurants',         ctrl.restaurantsInscription);
 router.get ('/me',                  auth(), ctrl.me);
 router.put ('/profil',              auth(), upload.avatarSeul(), ctrl.modifierProfil);
 router.put ('/password',            auth(), limiteConnexion, ctrl.changePassword);
+router.post('/appareil',            auth(), ctrl.enregistrerAppareil);
 router.post('/logout',              auth(), ctrl.logout);
 router.delete('/compte',            auth(), limiteConnexion, ctrl.supprimerCompte);
 
