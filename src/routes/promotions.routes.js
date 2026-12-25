@@ -6,7 +6,7 @@ router.get ('/',          ctrl.liste);
 router.get ('/publiques', ctrl.liste);
 router.post('/appliquer', auth(['client']), ctrl.appliquer);
 
-const R = auth(['restaurant']);
+const R = auth(['restaurant'], 'promotions');
 router.get   ('/restaurant',            R, ctrl.mesPromos);
 router.post  ('/restaurant',            R, ctrl.creer);
 router.put   ('/restaurant/:id/statut', R, ctrl.changerStatut);

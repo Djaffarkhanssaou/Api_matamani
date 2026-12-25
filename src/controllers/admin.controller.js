@@ -4,6 +4,7 @@ const db  = require('../config/database');
 const ws  = require('../websocket/ws_server');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
+const { nomPoste } = require('../services/acces');
 const { libererLivraisons, libererCommandesServeur, annulerCommandesEnAttente } = require('./commandes.controller');
 
 exports.stats = async (req, res) => {
@@ -58,6 +59,9 @@ async function appliquerStatutRestaurant(restaurant, statut) {
   );
   if (statut === 'suspendu') {
     ws.deconnecterUtilisateur(restaurant.proprietaire_id);
+    const [personnel] = await db.query("SELECT id FROM utilisateurs WHERE restaurant_id = ? AND role IN ('personnel','serveur')", [restaurant.id]);
+    // Le serveur qui a encore des tables à clôturer se reconnecte aussitôt, les autres sont refusés
+    personnel.forEach((p) => ws.deconnecterUtilisateur(p.id));
     await annulerCommandesEnAttente(restaurant.id);
   }
   await ws.creerNotification({
@@ -86,6 +90,7 @@ exports.supprimerRestaurant = async (req, res) => {
     const [[restaurant]] = await db.query('SELECT proprietaire_id FROM restaurants WHERE id = ?', [id]);
     if (!restaurant) return err(res, 'Restaurant introuvable', 404);
     await db.query('DELETE FROM reservations WHERE restaurant_id = ?', [id]);
+    await db.query("DELETE FROM utilisateurs WHERE restaurant_id = ? AND role = 'personnel'", [id]);
     await db.query('DELETE FROM restaurants WHERE id = ?', [id]);
     await db.query("DELETE FROM utilisateurs WHERE id = ? AND role = 'restaurant'", [restaurant.proprietaire_id]);
     return ok(res, {}, 'Restaurant supprimé');
@@ -94,14 +99,14 @@ exports.supprimerRestaurant = async (req, res) => {
 
 exports.utilisateurs = async (req, res) => {
   try {
-    let sql = `SELECT u.id, u.role, u.nom, u.nom_utilisateur, u.email, u.telephone, u.avatar, u.statut, u.created_at,
+    let sql = `SELECT u.id, u.role, u.poste, u.nom, u.nom_utilisateur, u.email, u.telephone, u.avatar, u.statut, u.created_at,
                       u.derniere_connexion, u.restaurant_id, r.nom AS restaurant_nom
                  FROM utilisateurs u LEFT JOIN restaurants r ON r.id = u.restaurant_id`;
     const params = [];
-    if (['admin', 'restaurant', 'client', 'livreur', 'serveur'].includes(req.query.role)) { sql += ' WHERE u.role = ?'; params.push(req.query.role); }
+    if (['admin', 'restaurant', 'personnel', 'client', 'livreur', 'serveur'].includes(req.query.role)) { sql += ' WHERE u.role = ?'; params.push(req.query.role); }
     sql += ' ORDER BY u.created_at DESC LIMIT 1000';
     const [rows] = await db.query(sql, params);
-    return ok(res, rows);
+    return ok(res, rows.map((u) => ({ ...u, poste_nom: nomPoste(u.poste) })));
   } catch (e) { return fail(res, e); }
 };
 

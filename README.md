@@ -63,6 +63,23 @@ Le mot de passe (12 caractères minimum) est demandé au clavier. Relancer la co
 - Les livreurs et serveurs choisissent leur restaurant et restent **en attente** jusqu'à validation par ce restaurant (page « Mon équipe » de l'espace web).
 - Les restaurants s'inscrivent depuis l'espace web (fixe ou mobile, sans code SMS) et sont activés par l'administration.
 
+## Personnel des restaurants
+
+Le propriétaire (rôle `restaurant`) crée des comptes `personnel` depuis « Mon équipe » de l'espace web. Chaque compte a un poste, et chaque poste ses droits (`src/services/acces.js`) :
+
+| Poste | Accès |
+|-------|-------|
+| `gerant` | Tout le fonctionnement du restaurant, sauf les comptes du personnel, les paramètres et l'abonnement |
+| `receptionniste` | Commandes, réservations, tables, carte (voir, signaler un plat épuisé) |
+| `comptable` | Ventes et commandes en lecture, sans les coordonnées des clients |
+| `cuisine` | Commandes en lecture (sans coordonnées), « prête », plat épuisé |
+| `carte` | Plats, prix, photos, promotions, événements |
+
+- Le **serveur** garde son rôle `serveur` et travaille sur l'application mobile. Il s'inscrit lui-même (à valider), ou le propriétaire crée son compte (`poste: "serveur"`, actif tout de suite). Si le restaurant est suspendu, il ne garde l'accès que s'il lui reste des tables à clôturer.
+- Une route s'ouvre au personnel avec `auth(['restaurant'], 'droit')`. Sans droit indiqué, elle lui est refusée.
+- Le mot de passe donné est provisoire. Changer le poste, suspendre ou remettre le mot de passe ferme les sessions ouvertes.
+- Routes (propriétaire seulement) : `GET|POST /api/restaurants/mon-restaurant/personnel`, `PUT .../:id/poste`, `PUT .../:id/statut`, `PUT .../:id/mot-de-passe`, `DELETE .../:id`, et `GET /api/restaurants/mon-restaurant/postes`.
+
 ## Code de confirmation : email ou SMS
 
 `CODE_CANAL` choisit le canal, sans changer l'application : elle demande `GET /api/auth/code/canal` et affiche le bon écran.

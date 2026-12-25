@@ -1,5 +1,6 @@
 const { WebSocketServer, WebSocket } = require('ws');
 const jwt = require('jsonwebtoken');
+const { peut, masquerContacts, postesAvec, DROITS_MESSAGES, DROITS_NOTIFICATIONS } = require('../services/acces');
 const clients = new Map();
 let wss;
 
@@ -39,6 +40,7 @@ function init(server) {
 
     ws.userId = user.id;
     ws.role = user.role;
+    ws.droits = user.droits;
     ws.restaurantId = user.restaurant_id || null;
     ws.entrepriseId = user.entreprise_id || null;
     if (!clients.has(user.id)) clients.set(user.id, new Set());
@@ -78,13 +80,17 @@ function sendToUser(userId, payload) {
   return set.size > 0;
 }
 
+// Les messages destinés au restaurant vont aussi au personnel dont le poste est concerné
 function sendToRestaurant(restaurantId, roles, payload) {
   let sent = 0;
   const data = JSON.stringify(payload);
   clients.forEach((sockets) => {
     sockets.forEach(ws => {
-      if (ws.readyState === WebSocket.OPEN && ws.restaurantId == restaurantId && roles.includes(ws.role)) {
-        ws.send(data); sent++;
+      if (ws.readyState === WebSocket.OPEN && ws.restaurantId == restaurantId) {
+        if (roles.includes(ws.role)) { ws.send(data); sent++; }
+        else if (ws.role === 'personnel' && roles.includes('restaurant') && peut(ws, ...(DROITS_MESSAGES[payload.type] || []))) {
+          ws.send(payload.commande ? JSON.stringify({ ...payload, commande: masquerContacts(ws, payload.commande) }) : data); sent++;
+        }
       }
     });
   });
@@ -161,6 +167,13 @@ async function creerNotification({ destinataireId, restaurantId = null, type, ti
 async function notifierProprietaireRestaurant(restaurantId, payload) {
   const [[resto]] = await db().query('SELECT proprietaire_id FROM restaurants WHERE id = ?', [restaurantId]);
   if (resto) await creerNotification({ ...payload, destinataireId: resto.proprietaire_id, restaurantId });
+  const postes = postesAvec(DROITS_NOTIFICATIONS[payload.refType] || []);
+  if (!postes.length) return;
+  const [personnel] = await db().query(
+    "SELECT id FROM utilisateurs WHERE role = 'personnel' AND restaurant_id = ? AND statut = 'actif' AND poste IN (?)",
+    [restaurantId, postes]
+  );
+  await Promise.all(personnel.map(p => creerNotification({ ...payload, destinataireId: p.id, restaurantId })));
 }
 
 async function notifierServeursRestaurant(restaurantId, payload) {
