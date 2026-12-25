@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const ctrl   = require('../controllers/commandes.controller');
+const recus  = require('../controllers/recus.controller');
 const auth   = require('../middleware/auth');
 const rateLimit = require('express-rate-limit');
 
@@ -13,6 +14,7 @@ router.get ('/restaurant',          auth(['restaurant'], 'commandes.voir'),     
 router.get ('/livreur',             auth(['livreur']),                                ctrl.commandesLivreur);
 router.get ('/serveur',             auth(['serveur']),                                ctrl.commandesServeur);
 router.get ('/:id',                 auth(),                                           ctrl.detail);
+router.get ('/:id/recu',            auth(),                                           recus.commande);
 router.put ('/:id/statut',          auth(['restaurant', 'serveur', 'admin'], 'commandes.gerer', 'commandes.prete'), ctrl.changerStatut);
 router.put ('/:id/annuler',         auth(['client']),                                 ctrl.annulerParClient);
 router.put ('/:id/envoyer-serveur', auth(['restaurant'], 'commandes.gerer'),          ctrl.envoyerAuServeur);

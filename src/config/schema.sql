@@ -359,6 +359,88 @@ CREATE TABLE IF NOT EXISTS documents_prives (
   created_at TIMESTAMP DEFAULT LOCALTIMESTAMP
 );
 
+-- ── Traçabilité : qui a fait quoi (services/journal.js), conservée 12 mois ──
+CREATE TABLE IF NOT EXISTS journal_actions (
+  id             SERIAL PRIMARY KEY,
+  utilisateur_id INT NULL REFERENCES utilisateurs(id) ON DELETE SET NULL,
+  nom            VARCHAR(100) NOT NULL,
+  role           VARCHAR(12) NOT NULL,
+  poste          VARCHAR(20) NULL,
+  restaurant_id  INT NULL REFERENCES restaurants(id) ON DELETE SET NULL,
+  action         VARCHAR(40) NOT NULL,
+  detail         VARCHAR(600) NOT NULL,
+  cible_type     VARCHAR(20) NULL,
+  cible_id       INT NULL,
+  created_at     TIMESTAMP DEFAULT LOCALTIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_journal_date ON journal_actions (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_journal_resto ON journal_actions (restaurant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_journal_cible ON journal_actions (cible_type, cible_id);
+
+-- ── Paiements encaissés par MATAMANI (publicités, abonnements) : chacun a son reçu ──
+CREATE TABLE IF NOT EXISTS paiements (
+  id            SERIAL PRIMARY KEY,
+  type          VARCHAR(12) NOT NULL CHECK (type IN ('publicite','abonnement')),
+  restaurant_id INT NULL REFERENCES restaurants(id) ON DELETE SET NULL,
+  payeur        VARCHAR(150) NOT NULL,
+  ref_id        INT NULL,
+  libelle       VARCHAR(300) NOT NULL,
+  montant       INT NOT NULL CHECK (montant > 0),
+  mode          VARCHAR(15) NOT NULL CHECK (mode IN ('especes','mobile_money','carte','virement')),
+  encaisse_par  INT NULL REFERENCES utilisateurs(id) ON DELETE SET NULL,
+  created_at    TIMESTAMP DEFAULT LOCALTIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_paiements_resto ON paiements (restaurant_id);
+
+-- Réglages modifiables par l'administration (tarifs)
+CREATE TABLE IF NOT EXISTS reglages (
+  id     SERIAL PRIMARY KEY,
+  cle    VARCHAR(40) NOT NULL UNIQUE,
+  valeur VARCHAR(200) NOT NULL
+);
+
+-- ── Publicités : diffusion dans l'application, prix, suivi ──
+ALTER TABLE publicites ALTER COLUMN restaurant_id DROP NOT NULL; -- annonceur extérieur à la plateforme
+ALTER TABLE publicites ADD COLUMN IF NOT EXISTS description VARCHAR(300) NULL;
+ALTER TABLE publicites ADD COLUMN IF NOT EXISTS lien VARCHAR(300) NULL;
+ALTER TABLE publicites ADD COLUMN IF NOT EXISTS motif_refus VARCHAR(255) NULL;
+ALTER TABLE publicites ADD COLUMN IF NOT EXISTS priorite SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE publicites ADD COLUMN IF NOT EXISTS montant INT NOT NULL DEFAULT 0;
+ALTER TABLE publicites ADD COLUMN IF NOT EXISTS paiement_id INT NULL REFERENCES paiements(id) ON DELETE SET NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'publicites'::regclass AND conname = 'publicites_statut_check'
+                    AND pg_get_constraintdef(oid) LIKE '%en_pause%') THEN
+    ALTER TABLE publicites DROP CONSTRAINT IF EXISTS publicites_statut_check;
+    ALTER TABLE publicites ADD CONSTRAINT publicites_statut_check CHECK (statut IN ('en_attente','active','en_pause','expiree','rejetee'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'notifications'::regclass AND conname = 'notifications_type_check'
+                    AND pg_get_constraintdef(oid) LIKE '%publicite%') THEN
+    ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
+    ALTER TABLE notifications ADD CONSTRAINT notifications_type_check
+      CHECK (type IN ('commande_sur_place','commande_livraison','commande_emporter','reservation_table','reservation_salle','evenement','statut_commande','validation_compte','reclamation','livreur_arrive','publicite'));
+  END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS publicites_jours (
+  id           SERIAL PRIMARY KEY,
+  publicite_id INT NOT NULL REFERENCES publicites(id) ON DELETE CASCADE,
+  jour         DATE NOT NULL,
+  vues         INT NOT NULL DEFAULT 0,
+  clics        INT NOT NULL DEFAULT 0,
+  CONSTRAINT uq_pub_jour UNIQUE (publicite_id, jour)
+);
+
+-- ── Avis : signalement par les clients, masquage par l'administration ──
+ALTER TABLE avis ADD COLUMN IF NOT EXISTS masque SMALLINT NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS avis_signalements (
+  id         SERIAL PRIMARY KEY,
+  avis_id    INT NOT NULL REFERENCES avis(id) ON DELETE CASCADE,
+  client_id  INT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+  motif      VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP DEFAULT LOCALTIMESTAMP,
+  CONSTRAINT uq_signalement UNIQUE (avis_id, client_id)
+);
+
 -- Déclencheurs updated_at
 DO $$
 DECLARE t TEXT;

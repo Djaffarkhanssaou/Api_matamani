@@ -26,7 +26,7 @@ exports.liste = async (req, res) => {
     const [rows] = await db.query(
       `SELECT ${COLONNES_PUBLIQUES},
               (SELECT COUNT(*) FROM menus m WHERE m.restaurant_id = r.id AND m.statut = 'actif') AS nb_plats,
-              (SELECT COUNT(*) FROM avis a WHERE a.restaurant_id = r.id) AS nb_avis,
+              (SELECT COUNT(*) FROM avis a WHERE a.restaurant_id = r.id AND a.masque = 0) AS nb_avis,
               (SELECT string_agg(DISTINCT m2.categorie, ',') FROM menus m2 WHERE m2.restaurant_id = r.id AND m2.statut = 'actif') AS categories
          FROM restaurants r ${where}
         ORDER BY (r.abonnement = 'premium') DESC, r.note_moyenne DESC, r.nom
@@ -45,7 +45,7 @@ exports.detail = async (req, res) => {
     const id = v.entierPositif(req.params.id);
     const [[restaurant]] = id
       ? await db.query(
-        `SELECT ${COLONNES_PUBLIQUES}, (SELECT COUNT(*) FROM avis a WHERE a.restaurant_id = r.id) AS nb_avis
+        `SELECT ${COLONNES_PUBLIQUES}, (SELECT COUNT(*) FROM avis a WHERE a.restaurant_id = r.id AND a.masque = 0) AS nb_avis
            FROM restaurants r WHERE r.id = ? AND r.statut = 'actif'`, [id])
       : [[null]];
     if (!restaurant) return err(res, 'Restaurant introuvable', 404);
@@ -168,7 +168,7 @@ exports.stats = async (req, res) => {
               COALESCE(SUM(CASE WHEN DATE(created_at) = CURRENT_DATE AND statut <> 'annulee' THEN montant_total END), 0) AS ventes_jour
          FROM commandes WHERE restaurant_id = ?`, [rid]);
     const [[{ reservations }]] = await db.query('SELECT COUNT(*) AS reservations FROM reservations WHERE restaurant_id = ?', [rid]);
-    const [[{ note }]] = await db.query('SELECT COALESCE(AVG(note), 0) AS note FROM avis WHERE restaurant_id = ?', [rid]);
+    const [[{ note }]] = await db.query('SELECT COALESCE(AVG(note), 0) AS note FROM avis WHERE restaurant_id = ? AND masque = 0', [rid]);
     const [parJour] = await db.query(
       `SELECT DATE(created_at) AS jour, COUNT(*) AS commandes, COALESCE(SUM(CASE WHEN statut <> 'annulee' THEN montant_total END), 0) AS ventes
          FROM commandes WHERE restaurant_id = ? AND created_at >= (CURRENT_DATE - 13)
@@ -292,36 +292,5 @@ exports.changerStatutTable = async (req, res) => {
     if (!result.affectedRows) return err(res, 'Table introuvable', 404);
     ws.sendToRestaurant(req.user.restaurant_id, ['restaurant', 'serveur'], { type: 'TABLE_STATUT', table_id: Number(req.params.tableId), statut });
     return ok(res, {}, 'Table mise à jour');
-  } catch (e) { return fail(res, e); }
-};
-
-// ── Publicités du restaurant ───────────────────────────────────────────────
-exports.mesPublicites = async (req, res) => {
-  try {
-    const [rows] = await db.query('SELECT * FROM publicites WHERE restaurant_id = ? ORDER BY created_at DESC', [req.user.restaurant_id]);
-    return ok(res, rows);
-  } catch (e) { return fail(res, e); }
-};
-
-exports.creerPublicite = async (req, res) => {
-  try {
-    const titre = v.texte(req.body.titre, 200);
-    const annonceur = v.texte(req.body.annonceur, 150);
-    const type = v.texte(req.body.type, 100) || 'Promotion';
-    if (!titre || !annonceur) return err(res, 'Titre et annonceur requis', 400);
-    const debut = v.dateValide(req.body.date_debut) ? req.body.date_debut : null;
-    const fin = v.dateValide(req.body.date_fin) ? req.body.date_fin : null;
-    const [result] = await db.query(
-      "INSERT INTO publicites (restaurant_id, annonceur, type, titre, image, statut, date_debut, date_fin) VALUES (?, ?, ?, ?, ?, 'en_attente', ?, ?)",
-      [req.user.restaurant_id, annonceur, type, titre, cheminPublic('restaurants', req.file), debut, fin]
-    );
-    return ok(res, { id: result.insertId }, 'Publicité soumise à validation', 201);
-  } catch (e) { return fail(res, e); }
-};
-
-exports.supprimerPublicite = async (req, res) => {
-  try {
-    await db.query('DELETE FROM publicites WHERE id = ? AND restaurant_id = ?', [v.entierPositif(req.params.pubId), req.user.restaurant_id]);
-    return ok(res, {}, 'Publicité supprimée');
   } catch (e) { return fail(res, e); }
 };

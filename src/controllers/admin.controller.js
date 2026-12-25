@@ -5,7 +5,11 @@ const ws  = require('../websocket/ws_server');
 const { ok, err, fail } = require('../utils/response');
 const v = require('../utils/validation');
 const { nomPoste } = require('../services/acces');
-const { libererLivraisons, libererCommandesServeur, annulerCommandesEnAttente } = require('./commandes.controller');
+const journal = require('../services/journal');
+const { lireTarifs, enregistrerTarif, DEFAUTS } = require('../services/reglages');
+const { recalculerNote } = require('./avis.controller');
+const { MODES } = require('./publicites.controller');
+const { libererLivraisons, libererCommandesServeur, annulerCommandesEnAttente, chargerCommande } = require('./commandes.controller');
 
 exports.stats = async (req, res) => {
   try {
@@ -18,7 +22,11 @@ exports.stats = async (req, res) => {
               (SELECT COUNT(*) FROM utilisateurs WHERE role = 'livreur') AS livreurs,
               (SELECT COUNT(*) FROM utilisateurs WHERE role = 'serveur') AS serveurs,
               (SELECT COUNT(*) FROM commandes WHERE DATE(created_at) = CURRENT_DATE) AS commandes_jour,
-              (SELECT COUNT(*) FROM publicites WHERE statut = 'en_attente') AS pubs_en_attente`
+              (SELECT COUNT(*) FROM publicites WHERE statut = 'en_attente') AS pubs_en_attente,
+              (SELECT COUNT(*) FROM reclamations WHERE statut = 'en_attente') AS reclamations_en_attente,
+              (SELECT COUNT(DISTINCT s.avis_id) FROM avis_signalements s JOIN avis a ON a.id = s.avis_id WHERE a.masque = 0) AS avis_signales,
+              (SELECT COALESCE(SUM(montant), 0) FROM paiements) AS revenus,
+              (SELECT COALESCE(SUM(montant), 0) FROM paiements WHERE created_at >= DATE_TRUNC('month', CURRENT_DATE)) AS revenus_mois`
     );
     const [parJour] = await db.query(
       `SELECT DATE(created_at) AS jour, COUNT(*) AS commandes, COALESCE(SUM(CASE WHEN statut <> 'annulee' THEN montant_total END), 0) AS ventes
@@ -142,10 +150,17 @@ exports.changerStatutUtilisateur = async (req, res) => {
 
 exports.commandes = async (req, res) => {
   try {
+    const { statut, q } = req.query;
+    const ou = [], params = [];
+    if (['en_preparation', 'confirmee', 'prete', 'en_route', 'servie', 'livree', 'annulee'].includes(statut)) { ou.push('c.statut = ?'); params.push(statut); }
+    const resto = v.entierPositif(req.query.restaurant_id);
+    if (resto) { ou.push('c.restaurant_id = ?'); params.push(resto); }
+    const texte = v.texte(q, 80);
+    if (texte) { ou.push('(r.nom ILIKE ? OR u.nom ILIKE ? OR c.id::text = ?)'); params.push(`%${texte}%`, `%${texte}%`, texte.replace('#', '')); }
     const [rows] = await db.query(
       `SELECT c.id, c.type, c.statut, c.montant_total, c.created_at, r.nom AS restaurant, u.nom AS client
          FROM commandes c JOIN restaurants r ON r.id = c.restaurant_id JOIN utilisateurs u ON u.id = c.client_id
-        ORDER BY c.created_at DESC LIMIT 200`);
+        ${ou.length ? `WHERE ${ou.join(' AND ')}` : ''} ORDER BY c.created_at DESC LIMIT 200`, params);
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 };
@@ -164,21 +179,141 @@ exports.livreurs = async (req, res) => {
   } catch (e) { return fail(res, e); }
 };
 
-exports.publicites = async (req, res) => {
+// Fiche d'une commande : détail, reçu et historique de qui a fait quoi
+exports.commande = async (req, res) => {
+  try {
+    const id = v.entierPositif(req.params.id);
+    const commande = id ? await chargerCommande(id) : null;
+    if (!commande) return err(res, 'Commande introuvable', 404);
+    const { lignes } = await journal.chercher({ cible: ['commande', id], limit: 100 });
+    return ok(res, { commande, historique: lignes.reverse() });
+  } catch (e) { return fail(res, e); }
+};
+
+// Fiche d'un restaurant : chiffres, équipe, paiements
+exports.restaurant = async (req, res) => {
+  try {
+    const id = v.entierPositif(req.params.id);
+    const [[r]] = id ? await db.query(
+      `SELECT r.*, u.id AS proprio_id, u.nom AS proprio_nom, u.nom_utilisateur AS proprio_login, u.email AS proprio_email, u.telephone AS proprio_telephone, u.derniere_connexion
+         FROM restaurants r JOIN utilisateurs u ON u.id = r.proprietaire_id WHERE r.id = ?`, [id]) : [[null]];
+    if (!r) return err(res, 'Restaurant introuvable', 404);
+    const [[chiffres]] = await db.query(
+      `SELECT COUNT(*) AS commandes, COUNT(*) FILTER (WHERE statut = 'annulee') AS annulees,
+              COALESCE(SUM(montant_total) FILTER (WHERE statut <> 'annulee'), 0) AS ventes,
+              COALESCE(SUM(montant_total) FILTER (WHERE statut <> 'annulee' AND created_at >= CURRENT_DATE - 29), 0) AS ventes_30j
+         FROM commandes WHERE restaurant_id = ?`, [id]);
+    const [equipe] = await db.query(
+      "SELECT id, nom, nom_utilisateur, telephone, role, poste, statut, derniere_connexion FROM utilisateurs WHERE restaurant_id = ? AND role <> 'restaurant' AND nom_utilisateur NOT LIKE 'supprime-%' ORDER BY role, nom", [id]);
+    return ok(res, { ...r, chiffres, tarifs: await lireTarifs(), equipe: equipe.map((m) => ({ ...m, poste_nom: nomPoste(m.poste) })) });
+  } catch (e) { return fail(res, e); }
+};
+
+// Formule du restaurant. Premium : durée en mois, avec un reçu si un montant est payé.
+exports.changerAbonnement = async (req, res) => {
+  try {
+    const { formule, mode } = req.body;
+    const id = v.entierPositif(req.params.id);
+    if (!['standard', 'premium'].includes(formule)) return err(res, 'Formule invalide', 400);
+    const [[r]] = id ? await db.query('SELECT id, nom, abonnement, abonnement_fin FROM restaurants WHERE id = ?', [id]) : [[null]];
+    if (!r) return err(res, 'Restaurant introuvable', 404);
+    if (formule === 'standard') {
+      await db.query("UPDATE restaurants SET abonnement = 'standard', abonnement_fin = NULL WHERE id = ?", [id]);
+      return ok(res, {}, `${r.nom} est en formule Standard`);
+    }
+    const mois = v.entier(req.body.mois, 0), montant = v.entier(req.body.montant, -1);
+    if (mois < 1 || mois > 24) return err(res, 'Choisissez une durée de 1 à 24 mois', 400);
+    if (montant < 0 || montant > 100000000) return err(res, 'Montant invalide', 400);
+    if (montant > 0 && !MODES.includes(mode)) return err(res, 'Choisissez le mode de paiement', 400);
+    const conn = await db.getConnection();
+    let fin, paiementId = null;
+    try {
+      await conn.beginTransaction();
+      // Une formule encore valable est prolongée, pas écourtée
+      const [maj] = await conn.query(
+        `UPDATE restaurants SET abonnement = 'premium',
+                abonnement_fin = (GREATEST(CASE WHEN abonnement = 'premium' THEN abonnement_fin END, CURRENT_DATE) + (?::int * INTERVAL '1 month'))::date
+          WHERE id = ? RETURNING abonnement_fin`, [mois, id]);
+      fin = maj.rows[0].abonnement_fin.split('-').reverse().join('/');
+      if (montant > 0) {
+        const [p] = await conn.query(
+          "INSERT INTO paiements (type, restaurant_id, payeur, ref_id, libelle, montant, mode, encaisse_par) VALUES ('abonnement', ?, ?, ?, ?, ?, ?, ?)",
+          [id, r.nom, id, `Formule Premium, ${mois} mois (jusqu'au ${fin})`, montant, mode, req.user.id]);
+        paiementId = p.insertId;
+      }
+      await conn.commit();
+    } catch (e) { await conn.rollback(); throw e; } finally { conn.release(); }
+    req.trace = `Premium, ${mois} mois${montant ? ` · Paiement reçu : ${montant} FCFA` : ' offerts'}`;
+    await ws.notifierProprietaireRestaurant(id, { type: 'validation_compte', titre: 'Formule Premium activée', message: `Votre restaurant est en Premium jusqu'au ${fin}.` });
+    return ok(res, { paiement_id: paiementId }, `${r.nom} est en Premium jusqu'au ${fin}`);
+  } catch (e) { return fail(res, e); }
+};
+
+// Mot de passe oublié sans email ni SMS : l'administration en remet un provisoire, à changer à la connexion
+exports.motDePasseProvisoire = async (req, res) => {
+  try {
+    if (!v.motDePasseValide(req.body.mot_de_passe)) return err(res, v.MESSAGE_MDP, 400);
+    const id = v.entierPositif(req.params.id);
+    const [[u]] = id ? await db.query('SELECT id, nom, role, nom_utilisateur FROM utilisateurs WHERE id = ?', [id]) : [[null]];
+    if (!u || u.nom_utilisateur.startsWith('supprime-')) return err(res, 'Utilisateur introuvable', 404);
+    if (u.role === 'admin') return err(res, "Le mot de passe d'un administrateur ne se change pas ici", 403);
+    await db.query(
+      `UPDATE utilisateurs SET mot_de_passe = ?, mdp_provisoire = 1, tentatives_echouees = 0, verrouille_jusqu = NULL, token_version = token_version + 1 WHERE id = ?`,
+      [await bcrypt.hash(req.body.mot_de_passe, 12), id]);
+    ws.deconnecterUtilisateur(id);
+    return ok(res, {}, `Mot de passe provisoire enregistré pour ${u.nom}`);
+  } catch (e) { return fail(res, e); }
+};
+
+exports.reclamations = async (req, res) => {
   try {
     const [rows] = await db.query(
-      `SELECT p.*, r.nom AS restaurant_nom FROM publicites p JOIN restaurants r ON r.id = p.restaurant_id
-        ORDER BY array_position(ARRAY['en_attente','active','expiree','rejetee']::varchar[], p.statut), p.created_at DESC`);
+      `SELECT rc.id, rc.commande_id, rc.sujet, rc.message, rc.statut, rc.reponse, rc.created_at, r.id AS restaurant_id, r.nom AS restaurant_nom, u.nom AS client_nom, u.telephone AS client_telephone
+         FROM reclamations rc JOIN restaurants r ON r.id = rc.restaurant_id JOIN utilisateurs u ON u.id = rc.client_id
+        ORDER BY array_position(ARRAY['en_attente','en_cours','resolue','rejetee']::varchar[], rc.statut), rc.created_at DESC LIMIT 300`);
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 };
 
-exports.changerStatutPub = async (req, res) => {
+exports.avis = async (req, res) => {
   try {
-    const { statut } = req.body;
-    if (!['active', 'en_attente', 'expiree', 'rejetee'].includes(statut)) return err(res, 'Statut invalide', 400);
-    await db.query('UPDATE publicites SET statut = ? WHERE id = ?', [statut, v.entierPositif(req.params.id)]);
-    return ok(res, {}, 'Publicité mise à jour');
+    const [rows] = await db.query(
+      `SELECT a.id, a.note, a.commentaire, a.masque, a.created_at, r.nom AS restaurant_nom, u.nom AS client_nom, COUNT(s.id) AS signalements, STRING_AGG(DISTINCT s.motif, ' · ') AS motifs
+         FROM avis a JOIN restaurants r ON r.id = a.restaurant_id JOIN utilisateurs u ON u.id = a.client_id LEFT JOIN avis_signalements s ON s.avis_id = a.id
+        GROUP BY a.id, r.nom, u.nom ORDER BY (a.masque = 0 AND COUNT(s.id) > 0) DESC, a.created_at DESC LIMIT 300`);
+    return ok(res, rows);
+  } catch (e) { return fail(res, e); }
+};
+
+exports.modererAvis = async (req, res) => {
+  try {
+    const masque = req.body.masque === true || req.body.masque === 1 || req.body.masque === '1';
+    const id = v.entierPositif(req.params.id);
+    const [r] = await db.query('UPDATE avis SET masque = ? WHERE id = ? RETURNING restaurant_id', [masque ? 1 : 0, id]);
+    if (!r.affectedRows) return err(res, 'Avis introuvable', 404);
+    // Avis gardé visible : les signalements sont traités
+    if (!masque) await db.query('DELETE FROM avis_signalements WHERE avis_id = ?', [id]);
+    await recalculerNote(r.rows[0].restaurant_id);
+    return ok(res, {}, masque ? 'Avis masqué' : 'Avis visible');
+  } catch (e) { return fail(res, e); }
+};
+
+exports.reglages = async (req, res) => {
+  try { return ok(res, await lireTarifs()); } catch (e) { return fail(res, e); }
+};
+exports.modifierReglages = async (req, res) => {
+  try {
+    const nouveaux = {};
+    for (const cle of Object.keys(DEFAUTS)) {
+      if (req.body[cle] === undefined) continue;
+      const n = v.entier(req.body[cle], -1);
+      if (n < 0 || n > 10000000) return err(res, 'Tarif invalide', 400);
+      nouveaux[cle] = n;
+    }
+    for (const [cle, n] of Object.entries(nouveaux)) await enregistrerTarif(cle, n);
+    const t = await lireTarifs();
+    req.trace = `Publicité : ${t.publicite_jour} FCFA par jour · Premium : ${t.premium_mois} FCFA par mois`;
+    return ok(res, t, 'Tarifs enregistrés');
   } catch (e) { return fail(res, e); }
 };
 

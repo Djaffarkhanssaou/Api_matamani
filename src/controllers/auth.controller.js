@@ -8,6 +8,7 @@ const { cheminPublic, effacerPrive, effacerEnvoi } = require('../middleware/uplo
 const { photoRestaurant } = require('../services/photos');
 const fichiersBase = require('../services/fichiers');
 const { ok, err, fail } = require('../utils/response');
+const journal = require('../services/journal');
 const v = require('../utils/validation');
 const tel = require('../utils/telephone');
 const verification = require('./verification.controller');
@@ -120,6 +121,7 @@ exports.login = async (req, res) => {
     }
 
     const valide = await bcrypt.compare(motDePasse, user ? user.mot_de_passe : HASH_FACTICE);
+    if (user && !valide) journal.connexion(user, false);
     if (!user || !valide) return err(res, 'Identifiant ou mot de passe incorrect', 401);
     await db.query('UPDATE utilisateurs SET tentatives_echouees = 0, verrouille_jusqu = NULL WHERE id = ?', [user.id]);
 
@@ -137,6 +139,7 @@ exports.login = async (req, res) => {
     const restaurant_id = user.role === 'restaurant' ? user.rest_id : user.restaurant_id;
     const restaurant_nom = user.role === 'restaurant' ? user.rest_nom : user.resto_attache;
     const token = makeToken(user);
+    journal.connexion(user, true);
     return ok(res, { token, user: profilPublic({ ...user, restaurant_id, restaurant_nom }) }, 'Connexion réussie');
   } catch (e) { return fail(res, e); }
 };
@@ -376,6 +379,9 @@ exports.supprimerCompte = async (req, res) => {
     );
     await db.query("UPDATE reservations SET statut = 'annulee' WHERE client_id = ? AND statut IN ('en_attente','confirmee')", [user.id]);
     await db.query('DELETE FROM notifications WHERE destinataire_id = ?', [user.id]);
+    // L'historique garde ses actions, sans son nom
+    await db.query("UPDATE journal_actions SET nom = 'Compte supprimé' WHERE utilisateur_id = ?", [user.id]);
+    await db.query("UPDATE journal_actions SET detail = 'Compte supprimé' WHERE cible_type = 'utilisateur' AND cible_id = ?", [user.id]);
     if (user.avatar && user.avatar.startsWith('/uploads/')) {
       const { DOSSIER_PUBLIC } = require('../middleware/upload');
       const fichier = require('path').join(DOSSIER_PUBLIC, user.avatar.slice('/uploads/'.length));

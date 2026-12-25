@@ -4,6 +4,7 @@ const auth   = require('../middleware/auth');
 
 router.get ('/restaurants/:id/avis', ctrl.listeRestaurant);
 router.post('/restaurants/:id/avis', auth(['client']), ctrl.soumettre);
+router.post('/avis/:id/signaler',    auth(['client']), ctrl.signaler);
 router.get ('/mes-avis',             auth(['client']), ctrl.mesAvis);
 router.get ('/commandes-sans-avis',  auth(['client']), ctrl.commandesSansAvis);
 

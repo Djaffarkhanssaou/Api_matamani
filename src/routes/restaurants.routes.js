@@ -2,6 +2,9 @@ const router = require('express').Router();
 const ctrl   = require('../controllers/restaurants.controller');
 const auth   = require('../middleware/auth');
 const upload = require('../middleware/upload');
+const pubs = require('../controllers/publicites.controller');
+const recus = require('../controllers/recus.controller');
+const journal = require('../controllers/journal.controller');
 const personnel = require('../controllers/personnel.controller');
 
 // R : propriétaire seulement. avec(droit) : propriétaire, ou membre du personnel dont le poste a ce droit.
@@ -23,9 +26,10 @@ router.get   ('/mon-restaurant/tables',              auth(['restaurant', 'serveu
 router.post  ('/mon-restaurant/tables',              avec('tables.gerer'), ctrl.ajouterTable);
 router.delete('/mon-restaurant/tables/:tableId',     avec('tables.gerer'), ctrl.supprimerTable);
 router.put   ('/mon-restaurant/tables/:tableId/statut', auth(['restaurant', 'serveur'], 'tables'), ctrl.changerStatutTable);
-router.get   ('/mon-restaurant/publicites',          avec('publicites'), ctrl.mesPublicites);
-router.post  ('/mon-restaurant/publicites',          avec('publicites'), upload.restaurantImage('image'), ctrl.creerPublicite);
-router.delete('/mon-restaurant/publicites/:pubId',   avec('publicites'), ctrl.supprimerPublicite);
+router.get   ('/mon-restaurant/publicites',          avec('publicites'), pubs.mesPublicites);
+router.get   ('/mon-restaurant/publicites/tarifs',   avec('publicites'), pubs.tarifs);
+router.post  ('/mon-restaurant/publicites',          avec('publicites'), upload.restaurantImage('image'), pubs.creer);
+router.delete('/mon-restaurant/publicites/:pubId',   avec('publicites'), pubs.supprimer);
 
 // Comptes du personnel (gérant, réceptionniste, comptable...) : propriétaire seulement
 router.get   ('/mon-restaurant/postes',                        R, personnel.postes);
@@ -35,6 +39,11 @@ router.put   ('/mon-restaurant/personnel/:userId/poste',        R, personnel.cha
 router.put   ('/mon-restaurant/personnel/:userId/statut',       R, personnel.changerStatut);
 router.put   ('/mon-restaurant/personnel/:userId/mot-de-passe', R, personnel.nouveauMotDePasse);
 router.delete('/mon-restaurant/personnel/:userId',              R, personnel.supprimer);
+
+// Historique des actions de l'équipe et reçus des paiements à MATAMANI
+router.get('/mon-restaurant/journal',            R, journal.restaurant);
+router.get('/mon-restaurant/paiements',          avec('publicites'), recus.paiements);
+router.get('/mon-restaurant/paiements/:id/recu', avec('publicites'), recus.paiement);
 
 // Publiques
 router.get('/',          ctrl.liste);

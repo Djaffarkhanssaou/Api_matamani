@@ -1,6 +1,10 @@
 const router = require('express').Router();
 const ctrl   = require('../controllers/admin.controller');
 const auth   = require('../middleware/auth');
+const upload = require('../middleware/upload');
+const pubs    = require('../controllers/publicites.controller');
+const recus   = require('../controllers/recus.controller');
+const journal = require('../controllers/journal.controller');
 
 const A = auth(['admin']);
 router.get   ('/stats',                    A, ctrl.stats);
@@ -18,7 +22,21 @@ router.get   ('/entreprises',              A, ctrl.entreprises);
 router.post  ('/entreprises',              A, ctrl.creerEntreprise);
 router.put   ('/entreprises/:id/statut',   A, ctrl.changerStatutEntreprise);
 router.post  ('/entreprises/:id/livreurs', A, ctrl.creerLivreurEntreprise);
-router.get   ('/publicites',               A, ctrl.publicites);
-router.put   ('/publicites/:id/statut',    A, ctrl.changerStatutPub);
+router.get   ('/publicites',               A, pubs.toutes);
+router.post  ('/publicites',               A, upload.restaurantImage('image'), pubs.creerParAdmin);
+router.put   ('/publicites/:id/statut',    A, pubs.decider);
+router.post  ('/publicites/:id/paiement',  A, pubs.encaisser);
+router.get   ('/paiements',                A, recus.paiements);
+router.get   ('/paiements/:id/recu',       A, recus.paiement);
+router.get   ('/journal',                  A, journal.admin);
+router.get   ('/restaurants/:id',          A, ctrl.restaurant);
+router.put   ('/restaurants/:id/abonnement', A, ctrl.changerAbonnement);
+router.put   ('/utilisateurs/:id/mot-de-passe', A, ctrl.motDePasseProvisoire);
+router.get   ('/commandes/:id',            A, ctrl.commande);
+router.get   ('/reclamations',             A, ctrl.reclamations);
+router.get   ('/avis',                     A, ctrl.avis);
+router.put   ('/avis/:id',                 A, ctrl.modererAvis);
+router.get   ('/reglages',                 A, ctrl.reglages);
+router.put   ('/reglages',                 A, ctrl.modifierReglages);
 
 module.exports = router;
