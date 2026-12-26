@@ -45,6 +45,11 @@ router.get('/mon-restaurant/journal',            R, journal.restaurant);
 router.get('/mon-restaurant/paiements',          avec('publicites'), recus.paiements);
 router.get('/mon-restaurant/paiements/:id/recu', avec('publicites'), recus.paiement);
 
+// « J'aime » des clients
+router.get   ('/mes-aimes', auth(['client']), ctrl.mesAimes);
+router.put   ('/:id/aime',  auth(['client']), ctrl.aimer);
+router.delete('/:id/aime',  auth(['client']), ctrl.nePlusAimer);
+
 // Publiques
 router.get('/',          ctrl.liste);
 router.get('/photos/credits', ctrl.creditsPhotos);

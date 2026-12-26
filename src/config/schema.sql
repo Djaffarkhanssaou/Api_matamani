@@ -441,6 +441,16 @@ CREATE TABLE IF NOT EXISTS avis_signalements (
   CONSTRAINT uq_signalement UNIQUE (avis_id, client_id)
 );
 
+-- ── « J'aime » des clients sur les restaurants : un seul par client et par restaurant ──
+CREATE TABLE IF NOT EXISTS restaurants_aimes (
+  id            SERIAL PRIMARY KEY,
+  restaurant_id INT NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  client_id     INT NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+  created_at    TIMESTAMP DEFAULT LOCALTIMESTAMP,
+  CONSTRAINT uq_aime UNIQUE (restaurant_id, client_id)
+);
+CREATE INDEX IF NOT EXISTS idx_aimes_client ON restaurants_aimes (client_id);
+
 -- ── Téléphones à prévenir même application fermée (services/push.js) ──
 -- token_version : celle de la session au moment de l'enregistrement ; une session fermée ne reçoit plus rien
 CREATE TABLE IF NOT EXISTS appareils (

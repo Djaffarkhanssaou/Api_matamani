@@ -391,6 +391,7 @@ exports.supprimerCompte = async (req, res) => {
     await db.query("UPDATE reservations SET statut = 'annulee' WHERE client_id = ? AND statut IN ('en_attente','confirmee')", [user.id]);
     await db.query('DELETE FROM notifications WHERE destinataire_id = ?', [user.id]);
     await db.query('DELETE FROM appareils WHERE utilisateur_id = ?', [user.id]);
+    await db.query('DELETE FROM restaurants_aimes WHERE client_id = ?', [user.id]);
     // L'historique garde ses actions, sans son nom
     await db.query("UPDATE journal_actions SET nom = 'Compte supprimé' WHERE utilisateur_id = ?", [user.id]);
     await db.query("UPDATE journal_actions SET detail = 'Compte supprimé' WHERE cible_type = 'utilisateur' AND cible_id = ?", [user.id]);

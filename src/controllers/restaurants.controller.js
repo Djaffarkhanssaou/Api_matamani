@@ -10,7 +10,8 @@ const { FRAIS_LIVRAISON, libererLivraisons, libererCommandesServeur } = require(
 
 const CATEGORIES = ['Plats', 'Entrées', 'Boissons', 'Desserts', 'Accompagnements', 'Snacks', 'Pizza'];
 const COLONNES_PUBLIQUES = `r.id, r.nom, r.description, r.adresse, r.telephone, r.logo, r.latitude, r.longitude,
-  r.note_moyenne, r.statut, r.abonnement`;
+  r.note_moyenne, r.statut, r.abonnement,
+  (SELECT COUNT(*) FROM restaurants_aimes ra WHERE ra.restaurant_id = r.id) AS nb_aimes`;
 
 exports.liste = async (req, res) => {
   try {
@@ -37,6 +38,28 @@ exports.liste = async (req, res) => {
     return ok(res, { restaurants: rows, total, page, limit });
   } catch (e) { return fail(res, e); }
 };
+
+// « J'aime » : seul le nombre total est public, jamais la liste des clients
+exports.mesAimes = async (req, res) => {
+  try {
+    const [rows] = await db.query('SELECT restaurant_id FROM restaurants_aimes WHERE client_id = ?', [req.user.id]);
+    return ok(res, { restaurants: rows.map(r => r.restaurant_id) });
+  } catch (e) { return fail(res, e); }
+};
+
+const changerAime = (aime) => async (req, res) => {
+  try {
+    const id = v.entierPositif(req.params.id);
+    const [[restaurant]] = id ? await db.query("SELECT id FROM restaurants WHERE id = ? AND statut = 'actif'", [id]) : [[null]];
+    if (!restaurant) return err(res, 'Restaurant introuvable', 404);
+    if (aime) await db.query('INSERT INTO restaurants_aimes (restaurant_id, client_id) VALUES (?, ?) ON CONFLICT (restaurant_id, client_id) DO NOTHING', [id, req.user.id]);
+    else await db.query('DELETE FROM restaurants_aimes WHERE restaurant_id = ? AND client_id = ?', [id, req.user.id]);
+    const [[{ nb }]] = await db.query('SELECT COUNT(*) AS nb FROM restaurants_aimes WHERE restaurant_id = ?', [id]);
+    return ok(res, { aime, nb_aimes: nb });
+  } catch (e) { return fail(res, e); }
+};
+exports.aimer = changerAime(true);
+exports.nePlusAimer = changerAime(false);
 
 exports.creditsPhotos = (req, res) => ok(res, credits);
 

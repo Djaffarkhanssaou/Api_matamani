@@ -59,7 +59,7 @@ async function seed() {
 
   const TABLES = ['fichiers', 'documents_prives', 'reclamations', 'avis', 'promotions', 'evenements', 'notifications', 'commande_items',
     'commandes', 'reservations', 'publicites', 'menus', 'tables_restaurant', 'livreurs_profil',
-    'ws_sessions', 'journal_actions', 'paiements', 'publicites_jours', 'avis_signalements', 'appareils', 'verifications_telephone', 'verifications_email', 'utilisateurs', 'restaurants', 'entreprises_livraison'];
+    'ws_sessions', 'journal_actions', 'paiements', 'publicites_jours', 'avis_signalements', 'restaurants_aimes', 'appareils', 'verifications_telephone', 'verifications_email', 'utilisateurs', 'restaurants', 'entreprises_livraison'];
   await conn.beginTransaction();
   await conn.query(`TRUNCATE ${TABLES.join(', ')} RESTART IDENTITY CASCADE`);
 
