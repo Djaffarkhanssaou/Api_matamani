@@ -7,21 +7,17 @@ services:
     name: matamani-api
     runtime: node
     region: frankfurt
-    plan: starter          # un disque permanent exige une offre payante
+    plan: free
     buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /api/health
-    disk:
-      name: stockage
-      mountPath: /var/data
-      sizeGB: 2
     envVars:
       - key: NODE_ENV
         value: production
       - key: TRUST_PROXY
         value: "1"
       - key: STOCKAGE_DIR
-        value: /var/data
+        value: /tmp/matamani
       # Chaîne de connexion Neon (bouton « Connect », de préférence sans « pooled »)
       - key: DATABASE_URL
         sync: false
